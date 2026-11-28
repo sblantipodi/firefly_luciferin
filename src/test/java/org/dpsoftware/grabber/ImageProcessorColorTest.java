@@ -180,14 +180,24 @@ class ImageProcessorColorTest {
     // --- adjustLuminosityThreshold ---
 
     @Test
+    void adjustLuminosityThreshold_blackFollowsConfiguredPercent() {
+        for (int percent = 0; percent <= 50; percent++) {
+            ColorFloat result = ImageProcessor.adjustLuminosityThreshold(ColorFloat.BLACK, percent / 100.0f);
+            float expected = 255f * percent / 100f;
+
+            assertEquals(expected, result.r(), 0.0001f, "Red at " + percent + "%");
+            assertEquals(expected, result.g(), 0.0001f, "Green at " + percent + "%");
+            assertEquals(expected, result.b(), 0.0001f, "Blue at " + percent + "%");
+        }
+    }
+
+    @Test
     void adjustLuminosityThreshold_darkColorBrightnessIncreased() {
         // Very dark input, threshold 0.5 → brightness forced to 0.5
         ColorFloat input = new ColorFloat(10f, 10f, 10f);
         ColorFloat result = ImageProcessor.adjustLuminosityThreshold(input, 0.5f);
 
-        assertTrue(result.r() > input.r(), "Red should increase");
-        assertTrue(result.g() > input.g(), "Green should increase");
-        assertTrue(result.b() > input.b(), "Blue should increase");
+        assertEquals(new ColorFloat(127.5f, 127.5f, 127.5f), result);
     }
 
     @Test

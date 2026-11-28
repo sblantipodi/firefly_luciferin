@@ -21,7 +21,6 @@
 */
 package org.dpsoftware.utilities;
 
-import lombok.extern.slf4j.Slf4j;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.managers.dto.ColorRGBW;
@@ -32,7 +31,6 @@ import java.awt.*;
  * AWT contains the Color class that is able to perform operations on HSB colors but not on HSL ones.
  * This is an helper class for the HSL color management.
  */
-@Slf4j
 public class ColorUtilities {
 
     /**
@@ -277,9 +275,9 @@ public class ColorUtilities {
 
         float R, G, B;
         if (s - 0.01f <= 0f) {
-            R = b * 255f;
-            G = b * 255f;
-            B = b * 255f;
+            R = b;
+            G = b;
+            B = b;
         } else {
             float H = h * 360f;
             while (H >= 360f) H -= 360f;
