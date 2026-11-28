@@ -767,14 +767,19 @@ public class StorageManager {
         try {
             String serviceFilename = EnvConstants.LUCIFERIN_SERVICE_FILENAME;
             String serviceContent = EnvConstants.LUCIFERIN_SERVICE;
+            Path configHome = Path.of(System.getProperty(Constants.HOME_PATH), Constants.LINUX_CONFIG_PATH);
             if (NativeExecutor.isFlatpak()) {
                 serviceFilename = EnvConstants.LUCIFERIN_FLATPAK_SERVICE_FILENAME;
                 serviceContent = EnvConstants.LUCIFERIN_FLATPAK_SERVICE;
+                String hostConfigHome = System.getenv(EnvConstants.HOST_XDG_CONFIG_HOME);
+                if (hostConfigHome != null && Path.of(hostConfigHome).isAbsolute()) {
+                    configHome = Path.of(hostConfigHome);
+                }
             } else if (NativeExecutor.isSnap()) {
                 serviceFilename = EnvConstants.LUCIFERIN_SNAP_SERVICE_FILENAME;
                 serviceContent = EnvConstants.LUCIFERIN_SNAP_SERVICE;
             }
-            Path serviceDirectory = Path.of(System.getProperty(Constants.HOME_PATH), ".config", "systemd", "user");
+            Path serviceDirectory = configHome.resolve("systemd/user");
             Path serviceFile = serviceDirectory.resolve(serviceFilename);
             Files.createDirectories(serviceDirectory);
             Files.writeString(serviceFile, serviceContent, StandardOpenOption.CREATE_NEW);

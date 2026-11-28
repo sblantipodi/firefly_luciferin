@@ -32,6 +32,7 @@ public final class EnvConstants {
     public static final String LUCIFERIN_SIMD_STRATEGY_OVERRIDE = "LUCIFERIN_SIMD_STRATEGY";
     public static final String LUCIFERIN_LIVE_PREVIEW_IMAGE = "LUCIFERIN_LIVE_PREVIEW_IMAGE";
     public static final String XDG_HOME = "XDG_CONFIG_HOME";
+    public static final String HOST_XDG_CONFIG_HOME = "HOST_XDG_CONFIG_HOME";
     public static final String PATH = "path";
     public static final String LD_LIBRARY_PATH = "LD_LIBRARY_PATH";
     public static final String GST_GL_WINDOW = "GST_GL_WINDOW";
