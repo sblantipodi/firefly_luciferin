@@ -44,7 +44,7 @@
         <jmdns.version>3.6.5</jmdns.version>
         <junit.version>5.12.1</junit.version>
         <mockito.version>5.17.0</mockito.version>
-        <byte-buddy.version>1.17.5</byte-buddy.version>
+        <byte-buddy.version>1.18.17</byte-buddy.version>
         <maven.surefire.plugin.version>3.5.2</maven.surefire.plugin.version>
     </properties>
 
