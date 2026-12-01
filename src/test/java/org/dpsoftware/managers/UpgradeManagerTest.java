@@ -21,19 +21,29 @@
 */
 package org.dpsoftware.managers;
 
+import com.sun.net.httpserver.HttpServer;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Configuration;
+import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.InstanceConfigurer;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.elements.GlowWormDevice;
 import org.dpsoftware.utilities.CommonUtility;
+import org.dpsoftware.utilities.PropertiesLoader;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockedStatic;
 
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -167,7 +177,7 @@ class UpgradeManagerTest {
             when(device.getDeviceBoard()).thenReturn("ESP32");
             gui.deviceTableData.setAll(device);
             UpgradeManager upgradeManager = spy(new UpgradeManager());
-            doReturn(true).when(upgradeManager).checkRemoteUpdateGW(true, "5.0.0");
+            doReturn(true).when(upgradeManager).checkRemoteUpdateGW(anyBoolean(), eq("5.0.0"));
             doAnswer(_ -> {
                 assertTrue(gui.isGlowWormUpdateAvailable());
                 assertTrue(gui.isGlowWormUpdateInProgress());
@@ -189,6 +199,89 @@ class UpgradeManagerTest {
             gui.glowWormUpdateInProgress = previousUpdateState;
             gui.completeGlowWormUpdate(device);
             gui.deviceTableData.setAll(previousDevices);
+        }
+    }
+
+    /**
+     * Verify the HTTP requests and update state when a Glow Worm device is updated without MQTT.
+     *
+     * @param alpha        whether to use the alpha firmware channel
+     * @param uploadStatus HTTP status returned by the simulated firmware upload endpoint
+     * @param downloads    temporary directory containing the firmware image
+     * @throws Exception if the local HTTP server or firmware fixture cannot be prepared
+     */
+    @ParameterizedTest
+    @CsvSource({"false, 200", "true, 500"})
+    void firmwareUpdateWithoutMqttUsesFirmwareHttpProtocol(boolean alpha, int uploadStatus, @TempDir Path downloads) throws Exception {
+        record Request(String method, URI uri, String contentType, byte[] body) {
+        }
+        List<Request> requests = new CopyOnWriteArrayList<>();
+        HttpServer firmware = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        firmware.createContext("/", exchange -> {
+            try (exchange) {
+                requests.add(new Request(exchange.getRequestMethod(), exchange.getRequestURI(),
+                        exchange.getRequestHeaders().getFirst("Content-Type"), exchange.getRequestBody().readAllBytes()));
+                int code = "/update".equals(exchange.getRequestURI().getPath()) ? uploadStatus : 200;
+                byte[] response = (code == 200 ? "OK" : "KO").getBytes(StandardCharsets.US_ASCII);
+                exchange.sendResponseHeaders(code, response.length);
+                exchange.getResponseBody().write(response);
+            }
+        });
+        String filename = "GlowWormLuciferinFULL_ESP32_firmware.bin";
+        byte[] image = {0, 1, 13, 10, (byte) 0xff};
+        Files.write(downloads.resolve(filename), image);
+        MainSingleton main = new MainSingleton();
+        main.config = new Configuration();
+        main.config.setCheckForUpdates(true);
+        main.config.setFullFirmware(true);
+        main.config.setMqttEnable(false);
+        main.headlessMode = true;
+        main.whoAmI = 1;
+        GuiSingleton gui = new GuiSingleton();
+        GlowWormDevice device = mock(GlowWormDevice.class);
+        when(device.getDeviceName()).thenReturn("GLOW_WORM_ESP32_1173");
+        when(device.getDeviceBoard()).thenReturn("ESP32");
+        when(device.getDeviceVersion()).thenReturn("5.0.0");
+        when(device.getDeviceIP()).thenReturn("127.0.0.1:" + firmware.getAddress().getPort());
+        gui.deviceTableData.add(device);
+        firmware.start();
+        try (var mainState = mockStatic(MainSingleton.class);
+             var guiState = mockStatic(GuiSingleton.class, CALLS_REAL_METHODS);
+             var utility = mockStatic(CommonUtility.class);
+             var configPath = mockStatic(InstanceConfigurer.class);
+             var properties = mockConstruction(PropertiesLoader.class, (loader, context) ->
+                     when(loader.retrieveProperties(Constants.GW_ALPHA_DOWNLOAD)).thenReturn(Boolean.toString(alpha)))) {
+            mainState.when(MainSingleton::getInstance).thenReturn(main);
+            guiState.when(GuiSingleton::getInstance).thenReturn(gui);
+            utility.when(() -> CommonUtility.toJsonString(any())).thenCallRealMethod();
+            configPath.when(InstanceConfigurer::getConfigPath).thenReturn(downloads.toString());
+            UpgradeManager updater = spy(new UpgradeManager());
+            doReturn(true).when(updater).checkRemoteUpdateGW(anyBoolean(), eq("5.0.0"));
+            doNothing().when(updater).downloadFile(anyString());
+
+            updater.checkGlowWormUpdates(false, true);
+
+            verify(updater).checkRemoteUpdateGW(alpha, "5.0.0");
+            verify(updater).downloadFile(filename);
+            assertEquals(2, requests.size());
+            Request start = requests.getFirst();
+            assertEquals("GET", start.method());
+            assertEquals("/lights/glowwormluciferin/update", start.uri().getPath());
+            assertEquals("payload={\"update\":true}", start.uri().getQuery());
+            Request upload = requests.getLast();
+            assertEquals("POST", upload.method());
+            assertEquals("/update", upload.uri().getPath());
+            String multipart = "multipart/form-data;boundary=";
+            assertTrue(upload.contentType().startsWith(multipart));
+            String boundary = upload.contentType().substring(multipart.length());
+            String expectedBody = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"update\"; filename=\"" + filename
+                    + "\"\r\nContent-Type: application/octet-stream\r\n\r\n" + new String(image, StandardCharsets.ISO_8859_1)
+                    + "\r\n--" + boundary + "--\r\n";
+            assertArrayEquals(expectedBody.getBytes(StandardCharsets.ISO_8859_1), upload.body());
+            assertEquals(uploadStatus != 200, gui.isGlowWormUpdateAvailable());
+            assertFalse(gui.isGlowWormUpdateInProgress());
+        } finally {
+            firmware.stop(0);
         }
     }
 
@@ -246,7 +339,7 @@ class UpgradeManagerTest {
             when(device.getDeviceVersion()).thenReturn("5.0.0");
             gui.deviceTableData.setAll(device);
             UpgradeManager upgradeManager = spy(new UpgradeManager());
-            doReturn(true).when(upgradeManager).checkRemoteUpdateGW(true, "5.0.0");
+            doReturn(true).when(upgradeManager).checkRemoteUpdateGW(anyBoolean(), eq("5.0.0"));
 
             upgradeManager.checkGlowWormUpdates(false, true);
 

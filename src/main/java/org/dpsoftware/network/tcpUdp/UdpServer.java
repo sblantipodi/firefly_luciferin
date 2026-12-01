@@ -141,6 +141,17 @@ public class UdpServer {
         return new String(packet.getData(), packet.getOffset(), packet.getLength());
     }
 
+    /**
+     * Allocate a receive packet large enough for a full Glow Worm status datagram.
+     * The firmware can serialize discovery responses larger than its 512-byte scratch buffer.
+     *
+     * @return reusable packet with room for the maximum IPv4 UDP payload
+     */
+    static DatagramPacket newDiscoveryPacket() {
+        byte[] buffer = new byte[65_507];
+        return new DatagramPacket(buffer, buffer.length);
+    }
+
     private void startUdpReceiver() {
         if (udpReceiverStarted) {
             return;
@@ -154,8 +165,7 @@ public class UdpServer {
                     return null;
                 }
                 log.debug("UDP broadcast listen on {}", socket.getLocalAddress());
-                byte[] buf = new byte[512];
-                DatagramPacket packet = new DatagramPacket(buf, buf.length);
+                DatagramPacket packet = newDiscoveryPacket();
                 while (NetworkSingleton.getInstance().udpBroadcastReceiverRunning) {
                     try {
                         String received = receiveDatagram(socket, packet);
@@ -246,20 +256,21 @@ public class UdpServer {
             return;
         }
         try {
-            boolean useBroadcast = !NetworkManager.isValidIp(MainSingleton.getInstance().config.getStaticGlowWormIp());
+            String staticIp = MainSingleton.getInstance().config.getStaticGlowWormIp();
+            boolean useBroadcast = !NetworkManager.isValidIp(staticIp);
             log.debug("Starting UDP discovery. mode={}, staticGlowWormIp={}",
                     useBroadcast ? "broadcast" : "static-ip", MainSingleton.getInstance().config.getStaticGlowWormIp());
-            eligibleInterfaceAddresses = getEligibleInterfaceAddresses(useBroadcast);
+            eligibleInterfaceAddresses = getEligibleInterfaceAddresses();
             log.info("Eligible UDP interface addresses count={}", eligibleInterfaceAddresses.size());
             for (InterfaceAddress interfaceAddress : eligibleInterfaceAddresses) {
                 InetAddress address = interfaceAddress.getAddress();
                 if (address != null) {
                     log.info("Local IP={}", address.getHostAddress());
                 }
-                if (useBroadcast) {
+                if (useBroadcast && interfaceAddress.getBroadcast() != null) {
                     log.info("Broadcast address found={}", interfaceAddress.getBroadcast());
-                } else {
-                    log.info("Use static IP address={} via interface={}",
+                } else if (!useBroadcast) {
+                    log.debug("Candidate interface for static IP address={} has localIp={}",
                             MainSingleton.getInstance().config.getStaticGlowWormIp(), address != null ? address.getHostAddress() : "unknown");
                 }
                 pingTask(interfaceAddress);
@@ -276,12 +287,10 @@ public class UdpServer {
     /**
      * Find all IPv4 interfaces that can be used for UDP discovery.
      *
-     * @param useBroadcast whether to target subnet broadcast addresses
      * @return eligible interface addresses
      */
-    private List<InterfaceAddress> getEligibleInterfaceAddresses(boolean useBroadcast) throws SocketException {
+    private List<InterfaceAddress> getEligibleInterfaceAddresses() throws SocketException {
         List<InterfaceAddress> interfaceAddresses = new ArrayList<>();
-        String staticGlowWormIp = MainSingleton.getInstance().config.getStaticGlowWormIp();
         Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
         while (interfaces.hasMoreElements()) {
             NetworkInterface networkInterface = interfaces.nextElement();
@@ -304,53 +313,44 @@ public class UdpServer {
                             address != null ? address.getHostAddress() : "null");
                     continue;
                 }
-                if (useBroadcast) {
-                    if (interfaceAddress.getBroadcast() != null) {
-                        interfaceAddresses.add(interfaceAddress);
-                        log.debug("Selected interface {} with IPv4 {} for broadcast discovery on {}",
-                                networkInterface.getDisplayName(), address.getHostAddress(), interfaceAddress.getBroadcast());
-                    } else {
-                        log.debug("Skipping IPv4 {} because it has no broadcast address", address.getHostAddress());
-                    }
-                } else {
-                    if (isReachableViaInterface(address, staticGlowWormIp)) {
-                        interfaceAddresses.add(interfaceAddress);
-                        log.debug("Selected interface {} with IPv4 {} for static target {}",
-                                networkInterface.getDisplayName(), address.getHostAddress(), staticGlowWormIp);
-                    } else {
-                        log.debug("Skipping {} because it is not reachable to static target {} according to OS routing table",
-                                address.getHostAddress(), staticGlowWormIp);
-                    }
-                }
+                // A unicast satellite can use an interface that has no broadcast address.
+                interfaceAddresses.add(interfaceAddress);
             }
         }
         return interfaceAddresses;
     }
 
     /**
-     * Check if a target IP is routable via a specific local interface address,
-     * by binding a UDP socket to that interface and connecting toward the target.
-     * No actual traffic is sent — connect() on UDP just asks the OS routing table.
+     * Find the source address selected by the operating system for the UDP destination.
+     * Connecting a wildcard socket lets the operating system choose the source without sending a datagram.
      *
-     * @param localAddress the local interface address to bind to
-     * @param targetIp     the static Glow Worm IP to reach
-     * @return true if the OS routing table can route the target via this interface
+     * @param targetIp destination address
+     * @return selected local address, or {@code null} if the socket cannot resolve the route
      */
-    private boolean isReachableViaInterface(InetAddress localAddress, String targetIp) {
-        try (DatagramSocket testSocket = new DatagramSocket(null)) {
-            testSocket.bind(new InetSocketAddress(localAddress, 0));
-            testSocket.connect(new InetSocketAddress(targetIp, Constants.UDP_BROADCAST_PORT));
-            InetAddress routedVia = testSocket.getLocalAddress();
-            boolean match = routedVia != null && routedVia.equals(localAddress);
-            log.trace("Routing check localIp={} targetIp={} routedVia={} match={}",
-                    localAddress.getHostAddress(), targetIp,
-                    routedVia != null ? routedVia.getHostAddress() : "null", match);
-            return match;
-        } catch (Exception e) {
-            log.debug("isReachableViaInterface failed for localIp={} targetIp={}: {}",
-                    localAddress.getHostAddress(), targetIp, e.getMessage());
-            return false;
+    private InetAddress routeSource(String targetIp) {
+        try (DatagramSocket probe = new DatagramSocket()) {
+            probe.connect(new InetSocketAddress(targetIp, Constants.UDP_BROADCAST_PORT));
+            return probe.getLocalAddress();
+        } catch (SocketException | IllegalArgumentException e) {
+            log.debug("Unable to resolve UDP route to {}: {}", targetIp, e.getMessage());
+            return null;
         }
+    }
+
+    /**
+     * Resolve the discovery destination for the main device on a candidate interface.
+     *
+     * @param candidate local interface address under consideration
+     * @param staticIp configured address of the main device
+     * @param useBroadcast whether to use the subnet broadcast address
+     * @return destination for this interface, or {@code null} if no broadcast address exists or the unicast route uses a different source
+     * @throws UnknownHostException if the selected static address cannot be resolved
+     */
+    private InetAddress mainDiscoveryTarget(InterfaceAddress candidate, String staticIp, boolean useBroadcast) throws UnknownHostException {
+        if (useBroadcast) {
+            return candidate.getBroadcast();
+        }
+        return candidate.getAddress().equals(routeSource(staticIp)) ? InetAddress.getByName(staticIp) : null;
     }
 
     /**
@@ -365,6 +365,7 @@ public class UdpServer {
         if (localAddress instanceof Inet4Address) {
             try (DatagramSocket interfaceSocket = new DatagramSocket(new InetSocketAddress(localAddress, 0))) {
                 interfaceSocket.setBroadcast(true);
+                log.trace("Sending UDP packet from localIp={} to targetIp={}", localAddress.getHostAddress(), packet.getAddress().getHostAddress());
                 interfaceSocket.send(packet);
                 return;
             }
@@ -386,9 +387,11 @@ public class UdpServer {
                 boolean isPresentNow = GuiSingleton.getInstance().deviceTableData != null
                         && GuiSingleton.getInstance().deviceTableData.stream()
                         .anyMatch(d -> d.getDeviceIP().equals(packet.getAddress().getHostAddress()));
-                if (!isPresentNow) {
-                    TcpResponse tcpResponse = TcpClient.httpGet(interfaceAddress.getAddress().getHostAddress(), Constants.HTTP_SET_IP, packet.getAddress().getHostAddress());
-                    log.debug("TCP ping http://{}?setip?payload={} with response code: {}", interfaceAddress.getAddress().getHostAddress(), packet.getAddress().getHostAddress(), tcpResponse.getErrorCode());
+                String targetIp = packet.getAddress().getHostAddress();
+                if (!isPresentNow && interfaceAddress.getAddress().equals(routeSource(targetIp))) {
+                    String localIp = interfaceAddress.getAddress().getHostAddress();
+                    TcpResponse tcpResponse = TcpClient.httpGet(localIp, Constants.HTTP_SET_IP, targetIp);
+                    log.debug("TCP ping to {} advertising localIp={} returned {}", targetIp, localIp, tcpResponse.getErrorCode());
                 }
             }, 10);
         }
@@ -447,22 +450,19 @@ public class UdpServer {
                 // Send the name of the device where Firefly wants to connect
                 if (!Constants.SERIAL_PORT_AUTO.equals(MainSingleton.getInstance().config.getOutputDevice())) {
                     if (MainSingleton.getInstance().config.getSatellites() != null) {
-                        boolean useBroadcast = !NetworkManager.isValidIp(MainSingleton.getInstance().config.getStaticGlowWormIp());
-                        if (useBroadcast) {
-                            broadCastPing = getDatagramPacket(Constants.UDP_DEVICE_NAME, MainSingleton.getInstance().config.getOutputDevice(), interfaceAddress.getBroadcast());
-                        } else {
-                            broadCastPing = getDatagramPacket(Constants.UDP_DEVICE_NAME_STATIC, MainSingleton.getInstance().config.getOutputDevice(), InetAddress.getByName(MainSingleton.getInstance().config.getStaticGlowWormIp()));
-                        }
-                        log.trace("Sending UDP device-name packet from interfaceIp={} to targetIp={} payloadPrefix={}",
-                                interfaceAddress.getAddress() != null ? interfaceAddress.getAddress().getHostAddress() : "unknown",
-                                broadCastPing.getAddress() != null ? broadCastPing.getAddress().getHostAddress() : "unknown",
-                                useBroadcast ? Constants.UDP_DEVICE_NAME : Constants.UDP_DEVICE_NAME_STATIC);
-                        sendFromInterface(interfaceAddress, broadCastPing);
-                        if (!useBroadcast) {
-                            sendTcpPing(interfaceAddress, broadCastPing);
+                        String staticIp = MainSingleton.getInstance().config.getStaticGlowWormIp();
+                        boolean useBroadcast = !NetworkManager.isValidIp(staticIp);
+                        InetAddress target = mainDiscoveryTarget(interfaceAddress, staticIp, useBroadcast);
+                        if (target != null) {
+                            String prefix = useBroadcast ? Constants.UDP_DEVICE_NAME : Constants.UDP_DEVICE_NAME_STATIC;
+                            broadCastPing = getDatagramPacket(prefix, MainSingleton.getInstance().config.getOutputDevice(), target);
+                            sendFromInterface(interfaceAddress, broadCastPing);
+                            if (!useBroadcast) {
+                                sendTcpPing(interfaceAddress, broadCastPing);
+                            }
                         }
                         for (Map.Entry<String, Satellite> sat : MainSingleton.getInstance().config.getSatellites().entrySet()) {
-                            if (!isReachableViaInterface(interfaceAddress.getAddress(), sat.getValue().getDeviceIp())) {
+                            if (!interfaceAddress.getAddress().equals(routeSource(sat.getValue().getDeviceIp()))) {
                                 log.trace("Skipping UDP satellite device-name packet from interfaceIp={} to satelliteIp={} because route does not use this interface",
                                         interfaceAddress.getAddress() != null ? interfaceAddress.getAddress().getHostAddress() : "unknown",
                                         sat.getValue().getDeviceIp());
@@ -504,19 +504,16 @@ public class UdpServer {
                 }
                 DatagramPacket broadCastPing;
                 if (MainSingleton.getInstance().config.getSatellites() != null) {
-                    boolean useBroadcast = !NetworkManager.isValidIp(MainSingleton.getInstance().config.getStaticGlowWormIp());
-                    if (useBroadcast) {
-                        broadCastPing = getDatagramPacket(Constants.UDP_PING, interfaceAddress.getBroadcast().toString().substring(1), interfaceAddress.getBroadcast());
-                    } else {
-                        broadCastPing = getDatagramPacket(Constants.UDP_PING, interfaceAddress.getAddress().toString().substring(1), InetAddress.getByName(MainSingleton.getInstance().config.getStaticGlowWormIp()));
+                    String staticIp = MainSingleton.getInstance().config.getStaticGlowWormIp();
+                    boolean useBroadcast = !NetworkManager.isValidIp(staticIp);
+                    InetAddress target = mainDiscoveryTarget(interfaceAddress, staticIp, useBroadcast);
+                    if (target != null) {
+                        String pingIp = useBroadcast ? target.getHostAddress() : interfaceAddress.getAddress().getHostAddress();
+                        broadCastPing = getDatagramPacket(Constants.UDP_PING, pingIp, target);
+                        sendDiscoveryPing(interfaceAddress, broadCastPing);
                     }
-                    log.trace("Sending UDP ping from interfaceIp={} to targetIp={} mode={}",
-                            interfaceAddress.getAddress() != null ? interfaceAddress.getAddress().getHostAddress() : "unknown",
-                            broadCastPing.getAddress() != null ? broadCastPing.getAddress().getHostAddress() : "unknown",
-                            useBroadcast ? "broadcast" : "static-ip");
-                    sendDiscoveryPing(interfaceAddress, broadCastPing);
                     for (Map.Entry<String, Satellite> sat : MainSingleton.getInstance().config.getSatellites().entrySet()) {
-                        if (!isReachableViaInterface(interfaceAddress.getAddress(), sat.getValue().getDeviceIp())) {
+                        if (!interfaceAddress.getAddress().equals(routeSource(sat.getValue().getDeviceIp()))) {
                             log.trace("Skipping UDP ping from interfaceIp={} to satelliteIp={} because route does not use this interface",
                                     interfaceAddress.getAddress() != null ? interfaceAddress.getAddress().getHostAddress() : "unknown",
                                     sat.getValue().getDeviceIp());
@@ -603,21 +600,31 @@ public class UdpServer {
         if (!isSocketAvailable()) {
             return;
         }
-        try {
-            for (InterfaceAddress interfaceAddress : eligibleInterfaceAddresses) {
-                InetAddress broadcastAddress = interfaceAddress.getBroadcast();
-                if (broadcastAddress == null) {
-                    log.debug("Skipping UDP relay on interfaceIp={} because no broadcast address is available",
-                            interfaceAddress.getAddress() != null ? interfaceAddress.getAddress().getHostAddress() : "unknown");
-                    continue;
-                }
-                DatagramPacket broadCastPing = new DatagramPacket(bufferBroadcastPing, bufferBroadcastPing.length,
-                        broadcastAddress, broadcastPort);
-                log.debug("Relaying UDP payload to broadcastIp={} port={}", broadcastAddress.getHostAddress(), broadcastPort);
-                sendFromInterface(interfaceAddress, broadCastPing);
+        String staticIp = MainSingleton.getInstance().config.getStaticGlowWormIp();
+        boolean staticDiscovery = NetworkManager.isValidIp(staticIp);
+        InetAddress localSource = staticDiscovery ? routeSource(staticIp) : null;
+        for (InterfaceAddress candidate : eligibleInterfaceAddresses) {
+            InetAddress broadcast = candidate.getBroadcast();
+            if (broadcast == null || (staticDiscovery && !candidate.getAddress().equals(localSource))) {
+                continue;
             }
-        } catch (IOException e) {
-            log.error(e.getMessage());
+            DatagramPacket packet = new DatagramPacket(bufferBroadcastPing, bufferBroadcastPing.length, broadcast, broadcastPort);
+            try {
+                sendFromInterface(candidate, packet);
+                if (staticDiscovery) {
+                    return;
+                }
+            } catch (IOException e) {
+                log.debug("Unable to relay to {} on port {}: {}", broadcast, broadcastPort, e.getMessage());
+            }
+        }
+        // Secondary instances listen locally even if the device route is down or has no broadcast.
+        if (staticDiscovery) {
+            try {
+                socket.send(new DatagramPacket(bufferBroadcastPing, bufferBroadcastPing.length, InetAddress.getLoopbackAddress(), broadcastPort));
+            } catch (IOException e) {
+                log.error("Unable to relay to local instance on port {}: {}", broadcastPort, e.getMessage());
+            }
         }
     }
 }
