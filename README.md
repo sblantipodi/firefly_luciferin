@@ -7,6 +7,9 @@ Luciferin fills your walls with the colors on screen, turning every scene into i
 [**Firefly Luciferin**](https://github.com/sblantipodi/firefly_luciferin) captures the screen and calculates the colors. [**Glow Worm Luciferin**](https://github.com/sblantipodi/glow_worm_luciferin), the firmware on your LED
 controller, brings them to your LEDs. Built together for **ultra-low latency over Wi-Fi, Ethernet, or USB**.
 
+**Why Luciferin?** Luciferin is the naturally occurring light emitting compound responsible for bioluminescence in
+fireflies and glow worms. That's the inspiration behind the names Firefly Luciferin and Glow Worm Luciferin.
+
 **Control it from your desktop, phone, or AI assistant.**
 
 <img align="right" width="100" height="100" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/luciferin_logo.png">
