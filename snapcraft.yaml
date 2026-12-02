@@ -83,6 +83,11 @@ parts:
       - libpulse-dev
       - libasound2
       - libasound2-plugins
+      # Use Core 26's matching ROCm packages for the AMD backend of GStreamer HIP.
+      - to amd64:
+        - libamdhip64-7
+        - libhiprtc7
+        - libhiprtc-builtins7
     override-build: |
       craftctl default
       TARGET_ARCH="${CRAFT_ARCH_BUILD_FOR}"
@@ -102,6 +107,36 @@ parts:
       cp -R opt/fireflyluciferin/* $CRAFT_PART_INSTALL
       cp opt/fireflyluciferin/lib/app/classes/build_assets/org.dpsoftware.FireflyLuciferin.snap.desktop $CRAFT_PART_INSTALL/usr/share/applications/fireflyluciferin.desktop
       cp opt/fireflyluciferin/lib/app/classes/org/dpsoftware/gui/img/luciferin_logo.png $CRAFT_PART_INSTALL/meta/gui/fireflyluciferin.png
+
+  cuda-nvrtc:
+    plugin: nil
+    build-packages: [wget, xz-utils]
+    override-build: |
+      if [ "$CRAFT_ARCH_BUILD_FOR" != amd64 ]; then
+        exit 0
+      fi
+
+      # Match the NVIDIA runtime versions used by the Flatpak build.
+      archive=cuda_nvrtc-linux-x86_64-13.3.33-archive.tar.xz
+      wget -O "$archive" "https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/linux-x86_64/$archive"
+      printf '%s  %s\n' 9e8f78278215babd1236b137252424ca7912c185bd093201f5d97f7dd763b74a "$archive" | sha256sum -c -
+      tar -xf "$archive"
+
+      # nvcodec opens libnvrtc.so; NVRTC in turn loads its matching builtins.
+      source_dir="${archive%.tar.xz}"
+      libdir="$CRAFT_PART_INSTALL/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR"
+      install -d "$libdir"
+      cp -a "$source_dir"/lib/libnvrtc*.so* "$libdir/"
+      install -Dm644 "$source_dir/LICENSE" "$CRAFT_PART_INSTALL/usr/share/doc/cuda-nvrtc/LICENSE"
+
+      # The NVIDIA backend of GStreamer HIP opens libcudart.so by name.
+      archive=cuda_cudart-linux-x86_64-13.3.29-archive.tar.xz
+      wget -O "$archive" "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/linux-x86_64/$archive"
+      printf '%s  %s\n' 1e59c4888267d27ba1a9bd0f3669a6439db1334a96e754cd9013c7c73e18dc9d "$archive" | sha256sum -c -
+      tar -xf "$archive"
+      source_dir="${archive%.tar.xz}"
+      cp -a "$source_dir"/lib/libcudart.so* "$libdir/"
+      install -Dm644 "$source_dir/LICENSE" "$CRAFT_PART_INSTALL/usr/share/doc/cuda-cudart/LICENSE"
 
   cleanup:
     after: [ fireflyluciferin, alsa-pulseaudio ]
