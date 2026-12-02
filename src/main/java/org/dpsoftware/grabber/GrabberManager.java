@@ -49,6 +49,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -230,6 +231,7 @@ public class GrabberManager {
         } else {
             pipelineRetry.set(0);
             if (main.FPS_PRODUCER_COUNTER > 0) {
+                restartCounter.set(0);
                 missingSource.set(null);
                 GrabberSingleton.getInstance().unavailableCaptureSource = null;
             }
@@ -250,10 +252,10 @@ public class GrabberManager {
             GrabberSingleton.getInstance().pipe.stop();
             // The interpolation worker keeps emitting after the video sink stops receiving frames.
             stopFrameGeneration();
-            restartCounter.getAndIncrement();
-            if (restartCounter.get() >= Constants.MAX_PIPELINE_RESTARTS) {
-                log.error("Pipeline restarted too many times, restarting...");
-                NativeExecutor.restartNativeInstanceWithCurrentProfile();
+            if (restartCounter.incrementAndGet() >= Constants.MAX_PIPELINE_RESTARTS) {
+                restartWithCompatibleCapture(main);
+                // A successful restart exits the JVM. If it returns, keep the current pipeline usable.
+                restartCounter.set(0);
             }
             vc.configureCaptureCaps();
         } else {
@@ -273,6 +275,35 @@ public class GrabberManager {
         } else {
             GrabberSingleton.getInstance().pipe.play();
         }
+    }
+
+    /**
+     * Saves the source-compatible fallback in the profile that the replacement process will load.
+     *
+     * @param main running instance whose capture pipeline exhausted its retries
+     */
+    private void restartWithCompatibleCapture(MainSingleton main) {
+        String profile = vc.getCaptureProfile();
+        if (!Objects.equals(profile, main.profileArg) || !Objects.equals(vc.getCaptureMethod(), main.getConfig().getCaptureMethod())) {
+            log.info("Capture settings changed while the watchdog was retrying the previous pipeline");
+            return;
+        }
+        Configuration.CaptureMethod current = Configuration.CaptureMethod.valueOf(vc.getCaptureMethod());
+        Configuration.CaptureMethod fallback = current.compatibilityFallback(GraphicsEnvironment.isHeadless());
+        if (fallback != current) {
+            try {
+                if (new StorageManager().writeCaptureFallback(profile, current, fallback)) {
+                    log.warn("Saved fallback capture method {} for profile {}", fallback, profile);
+                } else {
+                    log.info("Profile {} already specifies another capture method", profile);
+                }
+            } catch (IOException e) {
+                log.error("Could not save capture method {} for restart, retrying the current pipeline", fallback, e);
+                return;
+            }
+        }
+        log.error("Pipeline restart limit reached for {}, restarting with profile {}", current, profile);
+        NativeExecutor.restartNativeInstance(profile);
     }
 
     /**

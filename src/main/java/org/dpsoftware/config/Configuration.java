@@ -343,6 +343,23 @@ public class Configuration implements Cloneable {
             return name().startsWith("PIPEWIREXDG");
         }
 
+        /**
+         * Returns the CPU capture method for the same source, or the current method
+         * when the platform offers only one backend for that source.
+         *
+         * @param awtHeadless whether AWT cannot create a desktop capture Robot
+         * @return capture method to persist after repeated pipeline failures
+         */
+        public CaptureMethod compatibilityFallback(boolean awtHeadless) {
+            if (isPipewire()) return PIPEWIREXDG;
+            if (isUsb() && this != WIN_USB_VIDEO) return USB_VIDEO;
+            return switch (this) {
+                case DDUPL_DX11, DDUPL_DX12 -> awtHeadless ? WinAPI : CPU;
+                case XIMAGESRC_NVIDIA -> XIMAGESRC;
+                default -> this;
+            };
+        }
+
         public boolean isGStreamer() {
             return this != CPU && this != WinAPI;
         }

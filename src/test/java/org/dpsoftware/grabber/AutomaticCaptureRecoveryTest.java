@@ -21,11 +21,15 @@
 */
 package org.dpsoftware.grabber;
 
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import org.dpsoftware.MainSingleton;
+import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
+import org.dpsoftware.config.InstanceConfigurer;
 import org.dpsoftware.managers.ManagerSingleton;
 import org.dpsoftware.managers.PipelineManager;
+import org.dpsoftware.managers.StorageManager;
 import org.dpsoftware.utilities.CaptureDeviceUtilities;
 import org.freedesktop.gstreamer.Gst;
 import org.freedesktop.gstreamer.Pipeline;
@@ -33,13 +37,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
@@ -50,6 +58,114 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class AutomaticCaptureRecoveryTest {
+    /** Verifies Windows desktop fallback with and without AWT screen capture support. */
+    @Test
+    void windowsFallbackUsesRobotOnlyWhenAwtCanCapture() {
+        for (var method : List.of(Configuration.CaptureMethod.DDUPL_DX11, Configuration.CaptureMethod.DDUPL_DX12)) {
+            assertEquals(Configuration.CaptureMethod.CPU, method.compatibilityFallback(false));
+            assertEquals(Configuration.CaptureMethod.WinAPI, method.compatibilityFallback(true));
+        }
+    }
+
+    /** Verifies that an old pipeline cannot overwrite the settings for the next capture session. */
+    @ParameterizedTest
+    @CsvSource({"Other,PIPEWIREXDG_OPENGL", "Cinema,USB_VIDEO"})
+    void ignoresSupersededPipeline(String activeProfile, String activeMethod) throws Exception {
+        MainSingleton main = new MainSingleton();
+        main.profileArg = activeProfile;
+        main.config = new Configuration();
+        main.config.setCaptureMethod(activeMethod);
+        var manager = new GrabberManager();
+        manager.vc = mock(GStreamerGrabber.class);
+        when(manager.vc.getCaptureProfile()).thenReturn("Cinema");
+        when(manager.vc.getCaptureMethod()).thenReturn("PIPEWIREXDG_OPENGL");
+        try (var storage = mockConstruction(StorageManager.class); var launcher = mockStatic(NativeExecutor.class)) {
+            Method restart = GrabberManager.class.getDeclaredMethod("restartWithCompatibleCapture", MainSingleton.class);
+            restart.setAccessible(true);
+            restart.invoke(manager, main);
+            assertTrue(storage.constructed().isEmpty());
+            launcher.verifyNoInteractions();
+        }
+    }
+
+    /**
+     * Checks the saved profile at the instant the watchdog requests the replacement process.
+     *
+     * @param method failing capture method
+     * @param savedMethod method already on disk when the watchdog runs
+     * @param fallback expected method after the watchdog runs
+     * @param directory isolated profile directory
+     */
+    @ParameterizedTest
+    @CsvSource({"PIPEWIREXDG_OPENGL,PIPEWIREXDG_OPENGL,PIPEWIREXDG", "PIPEWIREXDG_NVIDIA,PIPEWIREXDG_NVIDIA,PIPEWIREXDG",
+            "XIMAGESRC_NVIDIA,XIMAGESRC_NVIDIA,XIMAGESRC", "USB_VIDEO_AMD_HIP,USB_VIDEO_AMD_HIP,USB_VIDEO",
+            "WIN_USB_VIDEO,WIN_USB_VIDEO,WIN_USB_VIDEO", "AVFVIDEOSRC,AVFVIDEOSRC,AVFVIDEOSRC",
+            "PIPEWIREXDG_OPENGL,USB_VIDEO_NVIDIA,USB_VIDEO_NVIDIA", "PIPEWIREXDG_OPENGL,AUTO,AUTO"})
+    void watchdogPersistsFallbackBeforeRestart(String method, String savedMethod, String fallback, @TempDir Path directory) throws Exception {
+        MainSingleton main = new MainSingleton();
+        main.whoAmI = 2;
+        main.profileArg = "Cinema";
+        main.headlessMode = true;
+        main.config = new Configuration();
+        main.config.setCaptureMethod(method);
+        Path profile = directory.resolve("2_Cinema.yaml");
+        String original = "captureMethod: " + savedMethod + "\nextraSetting: retained\n";
+        Files.writeString(profile, original);
+        GrabberSingleton state = new GrabberSingleton();
+        state.pipe = mock(Pipeline.class);
+        GrabberManager manager = new GrabberManager();
+        manager.vc = mock(GStreamerGrabber.class);
+        when(manager.vc.getCaptureProfile()).thenReturn(main.profileArg);
+        when(manager.vc.getCaptureMethod()).thenReturn(method);
+        try (var singleton = mockStatic(MainSingleton.class); var grabbers = mockStatic(GrabberSingleton.class);
+             var paths = mockStatic(InstanceConfigurer.class); var launcher = mockStatic(NativeExecutor.class)) {
+            singleton.when(MainSingleton::getInstance).thenReturn(main);
+            grabbers.when(GrabberSingleton::getInstance).thenReturn(state);
+            paths.when(InstanceConfigurer::getConfigPath).thenReturn(directory.toString());
+            launcher.when(() -> NativeExecutor.restartNativeInstance("Cinema")).thenAnswer(invocation -> {
+                var saved = new YAMLMapper().readTree(profile.toFile());
+                assertEquals(fallback, saved.path("captureMethod").asText());
+                assertEquals("retained", saved.path("extraSetting").asText());
+                return null;
+            });
+            Method restart = GrabberManager.class.getDeclaredMethod("restartCapturePipeline", MainSingleton.class,
+                    AtomicInteger.class, String.class);
+            restart.setAccessible(true);
+            var counter = new AtomicInteger(Constants.MAX_PIPELINE_RESTARTS - 2);
+            restart.invoke(manager, main, counter, "notPlaying");
+            launcher.verifyNoInteractions();
+            assertEquals(original, Files.readString(profile));
+            restart.invoke(manager, main, counter, "notPlaying");
+            launcher.verify(() -> NativeExecutor.restartNativeInstance("Cinema"));
+        }
+    }
+
+    /**
+     * Checks that an unreadable profile prevents a relaunch with the failing method.
+     *
+     * @param directory isolated configuration directory without a profile
+     */
+    @Test
+    void watchdogSkipsRelaunchWhenProfileCannotBeSaved(@TempDir Path directory) throws Exception {
+        MainSingleton main = new MainSingleton();
+        main.whoAmI = 1;
+        main.config = new Configuration();
+        main.config.setCaptureMethod("PIPEWIREXDG_OPENGL");
+        try (var singleton = mockStatic(MainSingleton.class); var paths = mockStatic(InstanceConfigurer.class);
+             var launcher = mockStatic(NativeExecutor.class)) {
+            singleton.when(MainSingleton::getInstance).thenReturn(main);
+            paths.when(InstanceConfigurer::getConfigPath).thenReturn(directory.toString());
+            Method restart = GrabberManager.class.getDeclaredMethod("restartWithCompatibleCapture", MainSingleton.class);
+            restart.setAccessible(true);
+            GrabberManager manager = new GrabberManager();
+            manager.vc = mock(GStreamerGrabber.class);
+            when(manager.vc.getCaptureMethod()).thenReturn(main.config.getCaptureMethod());
+            when(manager.vc.getCaptureProfile()).thenReturn(main.profileArg);
+            restart.invoke(manager, main);
+            launcher.verifyNoInteractions();
+        }
+    }
+
     /**
      * Verifies that non-NVIDIA and unrecognized capture methods skip NVRTC discovery.
      *
@@ -155,8 +271,10 @@ class AutomaticCaptureRecoveryTest {
                 assertEquals(missing.get(), state.unavailableCaptureSource);
             }
             main.FPS_PRODUCER_COUNTER = 1;
-            check.invoke(grabber, main, new AtomicInteger(), new AtomicInteger(), missing, ticks);
+            var restarts = new AtomicInteger(Constants.MAX_PIPELINE_RESTARTS - 1);
+            check.invoke(grabber, main, restarts, new AtomicInteger(), missing, ticks);
             assertNull(state.unavailableCaptureSource);
+            assertEquals(0, restarts.get());
             assertNull(missing.get());
         }
     }

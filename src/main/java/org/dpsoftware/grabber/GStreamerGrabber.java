@@ -57,6 +57,10 @@ import java.util.concurrent.locks.ReentrantLock;
 public class GStreamerGrabber {
 
     public static LinkedHashMap<Integer, LEDCoordinate> ledMatrix;
+    @Getter(lombok.AccessLevel.PACKAGE)
+    private final String captureProfile;
+    @Getter(lombok.AccessLevel.PACKAGE)
+    private final String captureMethod;
     private final Lock bufferLock = new ReentrantLock();
     public AppSink videosink;
     public volatile ByteBuffer lastRgbBuffer;
@@ -89,6 +93,8 @@ public class GStreamerGrabber {
      */
     public GStreamerGrabber(AppSink appsink) {
         MainSingleton main = MainSingleton.getInstance();
+        captureProfile = main.profileArg;
+        captureMethod = main.getConfig().getCaptureMethod();
         this.videosink = appsink;
         ledMatrix = main.getConfig().getLedMatrixInUse(main.getConfig().getDefaultLedMatrix());
         frameGenerator = new FrameGenerator(ledMatrix.size(), leds -> {

@@ -227,6 +227,25 @@ public class StorageManager {
     }
 
     /**
+     * Updates the capture method used when the watchdog relaunches the instance.
+     *
+     * @param profile profile to restart, or null for the instance default
+     * @param failing method used by the failing pipeline
+     * @param fallback capture method compatible with the current source
+     * @return true if the failing method was replaced
+     * @throws IOException if the profile cannot be read or replaced
+     */
+    public boolean writeCaptureFallback(String profile, Configuration.CaptureMethod failing, Configuration.CaptureMethod fallback) throws IOException {
+        synchronized (CONFIG_WRITE_LOCK) {
+            return updateConfigFile(configFilename(null, profile), config -> {
+                if (!failing.name().equals(config.path("captureMethod").asText())) return false;
+                config.put("captureMethod", fallback.name());
+                return true;
+            });
+        }
+    }
+
+    /**
      * Reconcile the active serial configuration when its profile, port, and saved rate still match the probe.
      *
      * @param profile      active profile identifier captured at the start of the probe
