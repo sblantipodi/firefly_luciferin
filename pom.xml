@@ -39,7 +39,7 @@
         <slf4j.version>2.0.20</slf4j.version>
         <xtaudio.version>2.0</xtaudio.version>
         <dbus.java.version>5.2.2</dbus.java.version>
-        <dbus.java.version>5.2.1</dbus.java.version>
+        <dbus.java.version>5.2.2</dbus.java.version>
         <tyrus.version>2.2.2</tyrus.version>
         <jmdns.version>3.6.5</jmdns.version>
         <junit.version>6.1.3</junit.version>
