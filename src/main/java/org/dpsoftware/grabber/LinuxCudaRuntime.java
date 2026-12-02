@@ -83,17 +83,37 @@ final class LinuxCudaRuntime {
     }
 
     /**
-     * Adds the default CUDA toolkit directory and versioned installations under {@code /usr/local}
-     * to JNA's NVRTC search path. Versioned directories are searched from newest to oldest.
+     * Adds toolkit roots from the environment, the NVIDIA and Arch Linux installation
+     * directories, and versioned installations under {@code /usr/local} to JNA's NVRTC search path.
      */
     private static void addToolkitSearchPaths() {
-        NativeLibrary.addSearchPath("nvrtc", "/usr/local/cuda/lib64");
+        addToolkitLibraries(System.getenv("CUDA_HOME"));
+        addToolkitLibraries(System.getenv("CUDA_PATH"));
+        addToolkitLibraries("/usr/local/cuda");
+        addToolkitLibraries("/opt/cuda");
         File[] toolkits = new File("/usr/local").listFiles(file -> file.getName().matches("cuda-[1-9][0-9]*(\\.[0-9]+)*"));
         if (toolkits != null) {
             Arrays.sort(toolkits, Comparator.comparing((File dir) -> ModuleDescriptor.Version.parse(
                     dir.getName().substring("cuda-".length()))).reversed());
             for (File toolkit : toolkits) {
-                NativeLibrary.addSearchPath("nvrtc", new File(toolkit, "lib64").getPath());
+                addToolkitLibraries(toolkit.getPath());
+            }
+        }
+    }
+
+    /**
+     * Registers existing library directories for a native CUDA toolkit.
+     *
+     * @param root absolute toolkit installation path, or null if unspecified
+     */
+    private static void addToolkitLibraries(String root) {
+        if (root == null || !new File(root).isAbsolute()) {
+            return;
+        }
+        for (String name : new String[]{"lib64", "lib"}) {
+            Path directory = Path.of(root, name);
+            if (Files.isDirectory(directory)) {
+                NativeLibrary.addSearchPath("nvrtc", directory.toString());
             }
         }
     }
