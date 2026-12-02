@@ -1077,6 +1077,11 @@ public class ImageProcessor {
             }
         } else if (NativeExecutor.isLinux() && MainSingleton.getInstance().config != null) {
             Configuration config = MainSingleton.getInstance().config;
+            String method = config.getCaptureMethod();
+            if (config.isAutomaticCapturePending() || Configuration.CaptureMethod.AUTO.name().equals(method)
+                    || Configuration.CaptureMethod.isNvidia(method)) {
+                LinuxCudaRuntime.configure();
+            }
             if (config.isAutomaticCapturePending()
                     || Configuration.CaptureMethod.PIPEWIREXDG_OPENGL.name().equals(config.getCaptureMethod())
                     || Configuration.CaptureMethod.USB_VIDEO_OPENGL.name().equals(config.getCaptureMethod())) {
@@ -1103,7 +1108,7 @@ public class ImageProcessor {
         }
     }
 
-    private interface LinuxLibC extends Library {
+    interface LinuxLibC extends Library {
         LinuxLibC INSTANCE = Native.load("c", LinuxLibC.class);
         int setenv(String name, String value, int overwrite);
     }

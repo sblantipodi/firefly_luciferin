@@ -23,12 +23,18 @@ package org.dpsoftware.grabber;
 
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Configuration;
+import org.dpsoftware.config.Constants;
 import org.dpsoftware.managers.ManagerSingleton;
 import org.dpsoftware.managers.PipelineManager;
 import org.dpsoftware.utilities.CaptureDeviceUtilities;
+import org.freedesktop.gstreamer.Gst;
 import org.freedesktop.gstreamer.Pipeline;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 
@@ -44,6 +50,49 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class AutomaticCaptureRecoveryTest {
+    /**
+     * Verifies that non-NVIDIA and unrecognized capture methods skip NVRTC discovery.
+     *
+     * @param method configured capture method name, which may be null or empty
+     */
+    @ParameterizedTest
+    @EnabledOnOs(OS.LINUX)
+    @NullAndEmptySource
+    @ValueSource(strings = {"PIPEWIREXDG", "PIPEWIREXDG_AMD_INTEL", "PIPEWIREXDG_AMD_HIP", "PIPEWIREXDG_OPENGL", "legacy"})
+    void nonNvidiaCaptureSkipsCudaDiscovery(String method) {
+        MainSingleton main = new MainSingleton();
+        main.config = new Configuration();
+        main.config.setCaptureMethod(method);
+        String previousLibraryPath = System.getProperty(Constants.JNA_LIB_PATH);
+        try (var singleton = mockStatic(MainSingleton.class); var cuda = mockStatic(LinuxCudaRuntime.class)) {
+            singleton.when(MainSingleton::getInstance).thenReturn(main);
+            ImageProcessor.initGStreamerLibraryPaths();
+            cuda.verifyNoInteractions();
+        } finally {
+            if (previousLibraryPath == null) {
+                System.clearProperty(Constants.JNA_LIB_PATH);
+            } else {
+                System.setProperty(Constants.JNA_LIB_PATH, previousLibraryPath);
+            }
+        }
+    }
+
+    /**
+     * Verifies that a native parse error leaves GStreamer able to parse the next capture bin.
+     */
+    @Test
+    @EnabledIfSystemProperty(named = "luciferin.gstreamerTests", matches = "true")
+    void parseErrorReleasesPartialBinAndAllowsTheNextPipeline() {
+        Gst.init();
+        for (String invalid : List.of("luciferinmissingelement", "identity ! luciferinmissingelement")) {
+            IllegalStateException error = assertThrows(IllegalStateException.class, () -> GrabberManager.parseCaptureBin(invalid));
+            assertTrue(error.getMessage().contains("luciferinmissingelement"));
+        }
+        try (var bin = GrabberManager.parseCaptureBin("identity ! queue")) {
+            assertNotNull(bin);
+        }
+    }
+
     /**
      * Verify that a watchdog restart stops frame generation and reapplies the capture caps
      * before replaying the pipeline with the same grabber.

@@ -328,6 +328,17 @@ public class Configuration implements Cloneable {
             return this == WIN_USB_VIDEO || name().startsWith("USB_VIDEO");
         }
 
+        /**
+         * Checks whether a persisted capture method uses the Linux NVIDIA CUDA pipeline.
+         *
+         * @param method capture method name, which may be null or unknown
+         * @return true for NVIDIA capture on Wayland, X11, or a USB video device
+         */
+        public static boolean isNvidia(String method) {
+            return PIPEWIREXDG_NVIDIA.name().equals(method) || XIMAGESRC_NVIDIA.name().equals(method)
+                    || USB_VIDEO_NVIDIA.name().equals(method);
+        }
+
         public boolean isPipewire() {
             return name().startsWith("PIPEWIREXDG");
         }

@@ -35,6 +35,7 @@ public final class EnvConstants {
     public static final String HOST_XDG_CONFIG_HOME = "HOST_XDG_CONFIG_HOME";
     public static final String PATH = "path";
     public static final String LD_LIBRARY_PATH = "LD_LIBRARY_PATH";
+    public static final String GST_CUDA_NVRTC_LIBNAME = "GST_CUDA_NVRTC_LIBNAME";
     public static final String GST_GL_WINDOW = "GST_GL_WINDOW";
     public static final String GST_GL_PLATFORM = "GST_GL_PLATFORM";
     public static final String DISPLAY_MANAGER_CHK = "XDG_SESSION_TYPE";

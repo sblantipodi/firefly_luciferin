@@ -21,6 +21,7 @@
 */
 package org.dpsoftware.grabber;
 
+import com.sun.jna.Pointer;
 import javafx.application.Platform;
 import javafx.scene.control.Alert;
 import javafx.scene.control.ButtonType;
@@ -38,6 +39,9 @@ import org.dpsoftware.managers.dto.MqttFramerateDto;
 import org.dpsoftware.utilities.CaptureDeviceUtilities;
 import org.dpsoftware.utilities.CommonUtility;
 import org.freedesktop.gstreamer.*;
+import org.freedesktop.gstreamer.lowlevel.GlibAPI;
+import org.freedesktop.gstreamer.lowlevel.GstAPI;
+import org.freedesktop.gstreamer.lowlevel.GstParseAPI;
 
 import javax.swing.*;
 import java.awt.*;
@@ -477,12 +481,39 @@ public class GrabberManager {
         restartCounter.set(0);
         Pipeline pipeline = new Pipeline();
         try {
-            bin = Gst.parseBinFromDescription(description, true);
+            bin = parseCaptureBin(description);
             GrabberSingleton.getInstance().pipe = pipeline;
         } catch (RuntimeException e) {
             pipeline.dispose();
             throw e;
         }
+    }
+
+    /**
+     * Parses a capture bin with ghost pads for unlinked pads and releases any partial bin on error.
+     * Frees the native parse error by pointer to avoid JNA reading the freed structure.
+     *
+     * @param description GStreamer pipeline description
+     * @return the parsed bin, owned by the caller
+     * @throws IllegalStateException if GStreamer reports a parse error or returns no bin
+     */
+    static Bin parseCaptureBin(String description) {
+        Pointer[] error = {null};
+        Bin parsed = GstParseAPI.GSTPARSE_API.gst_parse_bin_from_description(description, true, error);
+        if (error[0] != null) {
+            try {
+                if (parsed != null) {
+                    parsed.dispose();
+                }
+                throw new IllegalStateException(new GstAPI.GErrorStruct(error[0]).getMessage());
+            } finally {
+                GlibAPI.GLIB_API.g_error_free(error[0]);
+            }
+        }
+        if (parsed == null) {
+            throw new IllegalStateException("GStreamer could not create the capture bin");
+        }
+        return parsed;
     }
 
     /**
