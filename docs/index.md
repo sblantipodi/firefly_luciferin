@@ -19,9 +19,37 @@ a {
 }
 </style>
 
-# *Luciferin v3.0 is here!*
+> [!IMPORTANT]
+> Hotfix release. No firmware update is required if you're already running **Glow Worm Luciferin firmware v6.0.0**.
+> New users can install the firmware with the
+**[Glow Worm Luciferin Web Installer](https://sblantipodi.github.io/glow_worm_luciferin/)**.
+> Existing installations can be updated through the
+> **[automatic update feature](https://github.com/sblantipodi/firefly_luciferin/wiki/Luciferin-update-management)**, which
+> updates both the PC software and firmware.
+> See the **[installation guide](https://github.com/sblantipodi/firefly_luciferin/wiki/Installers-and-binaries)** for
+> detailed instructions.
 
-### Here’s what’s new in this major release.
+## Changes in this Release
+
+## Bug fixes
+
+- Switch config for systemd from ~/.config to xdg-config
+- Fix neutral colors clipping to white with luminosity threshold enabled in the eye care dialog.
+- Fixed NVIDIA capture startup and fallback handling on Linux when no NVIDIA drivers are detected.
+- App binds to wrong network interface. Closes [**#497**](https://github.com/sblantipodi/firefly_luciferin/issues/497).
+
+## Security
+
+- Updated the bundled Java runtime to address CVE-2026-114938 (Java4Shell) on Windows. Linux users were already
+  protected since v3.0.0.
+
+---
+
+### Changes in the previous release
+
+## *Luciferin v3.0 is here!*
+
+#### Here’s what’s new in this major release.
 
 <img align="left" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/luciferin_schema.jpg">
 
