@@ -351,24 +351,26 @@ public class UpgradeManager {
                 GuiSingleton.getInstance().setUpgrade(true);
                 MainSingleton.getInstance().guiManager.trayIconManager.updateTray();
                 if (showChangelog) {
+                    String updateCommand = null;
+                    if (NativeExecutor.isFlatpak()) {
+                        updateCommand = "flatpak update org.dpsoftware.FireflyLuciferin";
+                    } else if (NativeExecutor.isSnap()) {
+                        updateCommand = "sudo snap refresh fireflyluciferin";
+                    }
+                    boolean packageManaged = updateCommand != null;
                     String upgradeContext;
-                    if (NativeExecutor.isWindows()) {
+                    if (packageManaged) {
+                        upgradeContext = CommonUtility.getWord(LabelKey.UPGRADE_AVAILABLE_SANDBOX).replace("{0}", updateCommand);
+                    } else if (NativeExecutor.isWindows()) {
                         upgradeContext = CommonUtility.getWord(LabelKey.CLICK_OK_DOWNLOAD);
                     } else {
-                        if (NativeExecutor.isRunningOnSandbox()) {
-                            upgradeContext = CommonUtility.getWord(LabelKey.UPGRADE_AVAILABLE_SANDBOX);
-                        } else {
-                            upgradeContext = CommonUtility.getWord(LabelKey.CLICK_OK_DOWNLOAD_LINUX) + CommonUtility.getWord(LabelKey.ONCE_DOWNLOAD_FINISHED);
-                        }
+                        upgradeContext = CommonUtility.getWord(LabelKey.CLICK_OK_DOWNLOAD_LINUX) + CommonUtility.getWord(LabelKey.ONCE_DOWNLOAD_FINISHED);
                     }
                     Optional<ButtonType> result = MainSingleton.getInstance().guiManager.showWebAlert(Constants.FIREFLY_LUCIFERIN,
                             CommonUtility.getWord(LabelKey.NEW_VERSION_AVAILABLE) + " " + upgradeContext,
-                            Constants.GITHUB_CHANGELOG, Alert.AlertType.CONFIRMATION);
-                    ButtonType button = result.orElse(ButtonType.OK);
-                    if (button == ButtonType.OK) {
-                        if (!NativeExecutor.isRunningOnSandbox()) {
-                            downloadNewVersion();
-                        }
+                            Constants.GITHUB_CHANGELOG, packageManaged ? Alert.AlertType.INFORMATION : Alert.AlertType.CONFIRMATION);
+                    if (!packageManaged && result.orElse(ButtonType.OK) == ButtonType.OK) {
+                        downloadNewVersion();
                     }
                 } else {
                     MainSingleton.getInstance().guiManager.showNotification(CommonUtility.getWord(LabelKey.NEW_VERSION_AVAILABLE), CommonUtility.getWord(LabelKey.INSTALL_UPDATES), Constants.FIREFLY_LUCIFERIN, TrayIcon.MessageType.INFO);

@@ -22,12 +22,17 @@
 package org.dpsoftware.managers;
 
 import com.sun.net.httpserver.HttpServer;
+import javafx.scene.control.Alert;
+import javafx.scene.control.ButtonType;
 import org.dpsoftware.MainSingleton;
+import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.InstanceConfigurer;
+import org.dpsoftware.gui.GuiManager;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.elements.GlowWormDevice;
+import org.dpsoftware.gui.trayicon.TrayIconManager;
 import org.dpsoftware.utilities.CommonUtility;
 import org.dpsoftware.utilities.PropertiesLoader;
 import org.junit.jupiter.api.Test;
@@ -43,6 +48,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.ResourceBundle;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -53,6 +61,55 @@ import static org.mockito.Mockito.*;
  * Unit tests for version comparison and update state handling.
  */
 class UpgradeManagerTest {
+
+    @ParameterizedTest
+    @CsvSource({
+            "flatpak, flatpak update org.dpsoftware.FireflyLuciferin",
+            "snap, sudo snap refresh fireflyluciferin",
+            "linux, install it manually",
+            "windows, download and install the new version"
+    })
+    void updateDialogMatchesInstallation(String installation, String expectedInstruction) {
+        MainSingleton main = MainSingleton.getInstance();
+        GuiSingleton gui = GuiSingleton.getInstance();
+        Configuration previousConfig = main.config;
+        GuiManager previousGuiManager = main.guiManager;
+        ResourceBundle previousBundle = main.bundle;
+        boolean previousUpgrade = gui.upgrade;
+        boolean flatpak = installation.equals("flatpak");
+        boolean snap = installation.equals("snap");
+        boolean packageManaged = flatpak || snap;
+
+        try (MockedStatic<NativeExecutor> platform = mockStatic(NativeExecutor.class)) {
+            platform.when(NativeExecutor::isFlatpak).thenReturn(flatpak);
+            platform.when(NativeExecutor::isSnap).thenReturn(snap);
+            platform.when(NativeExecutor::isWindows).thenReturn(installation.equals("windows"));
+            main.config = mock(Configuration.class);
+            when(main.config.isCheckForUpdates()).thenReturn(true);
+            main.bundle = ResourceBundle.getBundle(Constants.MSG_BUNDLE, Locale.ENGLISH);
+            main.guiManager = mock(GuiManager.class);
+            main.guiManager.trayIconManager = mock(TrayIconManager.class);
+            when(main.guiManager.showWebAlert(anyString(), anyString(), anyString(), any()))
+                    .thenReturn(Optional.of(ButtonType.OK));
+            UpgradeManager upgradeManager = spy(new UpgradeManager());
+            doReturn(true).when(upgradeManager).checkRemoteUpdateFF(any());
+            doNothing().when(upgradeManager).downloadNewVersion();
+
+            assertTrue(upgradeManager.checkFireflyUpdates(true));
+
+            verify(main.guiManager).showWebAlert(eq(Constants.FIREFLY_LUCIFERIN),
+                    argThat(header -> header.contains(expectedInstruction)
+                            && (!packageManaged || (header.contains("software store") && !header.contains("download")))),
+                    eq(Constants.GITHUB_CHANGELOG),
+                    eq(packageManaged ? Alert.AlertType.INFORMATION : Alert.AlertType.CONFIRMATION));
+            verify(upgradeManager, times(packageManaged ? 0 : 1)).downloadNewVersion();
+        } finally {
+            main.config = previousConfig;
+            main.guiManager = previousGuiManager;
+            main.bundle = previousBundle;
+            gui.upgrade = previousUpgrade;
+        }
+    }
 
     /**
      * Disabled update checks release the completion callback without contacting Firefly.
