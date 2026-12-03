@@ -46,11 +46,8 @@ import org.freedesktop.gstreamer.lowlevel.GstParseAPI;
 import javax.swing.*;
 import java.awt.*;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.*;
 import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -78,6 +75,42 @@ public class GrabberManager {
     private ScheduledExecutorService linuxCaptureExecutor;
     private ScheduledFuture<?> captureTask;
     private final AtomicBoolean captureProbeFailed = new AtomicBoolean();
+
+    /**
+     * Launch Advanced screen grabber (DDUPL for Windows, ximagesrc for Linux)
+     */
+    @SuppressWarnings("all") // The scheduled executor lives until shutdownCaptureScheduler().
+    public void launchAdvancedGrabber() {
+        shutdownCaptureScheduler();
+        MainSingleton main = MainSingleton.getInstance();
+        CaptureFailures failures = new CaptureFailures();
+        ImageProcessor.initGStreamerLibraryPaths();
+        // WebRTC support in gst1-java is available from GStreamer 1.14. Supplying the minimum version here is also necessary for the binding's
+        Gst.init(Version.of(1, 14), Constants.SCREEN_GRABBER, "");
+        AtomicInteger pipelineRetry = new AtomicInteger();
+        if (main.getConfig().isAutomaticCapturePending()) {
+            boolean usb = main.getConfig().isUsbCaptureSource();
+            captureSelection = new CaptureMethodSelection(NativeExecutor.isWindows(), NativeExecutor.isMac(),
+                    NativeExecutor.isWayland(), usb);
+        }
+        AtomicReference<String> missingSource = new AtomicReference<>();
+        AtomicInteger missingSourceTicks = new AtomicInteger();
+        // Linux portal and native state changes can block; keep the GStreamer bus executor free.
+        ScheduledExecutorService captureExecutor;
+        if (NativeExecutor.isLinux()) {
+            linuxCaptureExecutor = Executors.newSingleThreadScheduledExecutor(task -> {
+                Thread thread = new Thread(task, "capture-controller");
+                thread.setDaemon(true);
+                return thread;
+            });
+            captureExecutor = linuxCaptureExecutor;
+        } else {
+            captureExecutor = Gst.getExecutor();
+        }
+        captureTask = captureExecutor.scheduleAtFixedRate(() -> runCaptureTask(() ->
+                        checkCapturePipeline(main, failures, pipelineRetry, missingSource, missingSourceTicks)),
+                1, 500, TimeUnit.MILLISECONDS);
+    }
 
     /**
      * Get suggested framerate
@@ -115,80 +148,18 @@ public class GrabberManager {
     }
 
     /**
-     * Launch Advanced screen grabber (DDUPL for Windows, ximagesrc for Linux)
-     */
-    @SuppressWarnings("all") // The scheduled executor lives until shutdownCaptureScheduler().
-    public void launchAdvancedGrabber() {
-        shutdownCaptureScheduler();
-        MainSingleton main = MainSingleton.getInstance();
-        AtomicInteger restartCounter = new AtomicInteger();
-        ImageProcessor.initGStreamerLibraryPaths();
-        // WebRTC support in gst1-java is available from GStreamer 1.14. Supplying the minimum version here is also necessary for the binding's
-        Gst.init(Version.of(1, 14), Constants.SCREEN_GRABBER, "");
-        AtomicInteger pipelineRetry = new AtomicInteger();
-        if (main.getConfig().isAutomaticCapturePending()) {
-            boolean usb = main.getConfig().isUsbCaptureSource();
-            captureSelection = new CaptureMethodSelection(NativeExecutor.isWindows(), NativeExecutor.isMac(),
-                    NativeExecutor.isWayland(), usb);
-        }
-        AtomicReference<String> missingSource = new AtomicReference<>();
-        AtomicInteger missingSourceTicks = new AtomicInteger();
-        // Linux portal and native state changes can block; keep the GStreamer bus executor free.
-        ScheduledExecutorService captureExecutor;
-        if (NativeExecutor.isLinux()) {
-            linuxCaptureExecutor = Executors.newSingleThreadScheduledExecutor(task -> {
-                Thread thread = new Thread(task, "capture-controller");
-                thread.setDaemon(true);
-                return thread;
-            });
-            captureExecutor = linuxCaptureExecutor;
-        } else {
-            captureExecutor = Gst.getExecutor();
-        }
-        captureTask = captureExecutor.scheduleAtFixedRate(() -> runCaptureTask(() ->
-                checkCapturePipeline(main, restartCounter, pipelineRetry, missingSource, missingSourceTicks)),
-                1, 500, TimeUnit.MILLISECONDS);
-    }
-
-    /**
-     * Cancel the capture task, close the Linux executor owned by this manager,
-     * and stop the current grabber's interpolation worker.
-     */
-    public void shutdownCaptureScheduler() {
-        if (captureTask != null) {
-            captureTask.cancel(false);
-            captureTask = null;
-        }
-        if (linuxCaptureExecutor != null) {
-            linuxCaptureExecutor.shutdownNow();
-            linuxCaptureExecutor = null;
-        }
-        stopFrameGeneration();
-        GrabberSingleton.getInstance().unavailableCaptureSource = null;
-    }
-
-    /**
-     * Stop frame generation on the current video grabber, if one exists.
-     */
-    public void stopFrameGeneration() {
-        if (vc != null) {
-            vc.stopFrameGeneration();
-        }
-    }
-
-    /**
      * Check capture progress and source availability, then start or restart the pipeline when needed.
      *
      * @param main current application state and capture configuration
-     * @param restartCounter number of consecutive pipeline restarts
+     * @param failures consecutive watchdog failures for the active capture settings
      * @param pipelineRetry number of watchdog ticks without produced frames
      * @param missingSource last unavailable source, used to avoid repeated alerts
      * @param missingSourceTicks watchdog ticks while the source is unavailable
      */
-    private void checkCapturePipeline(MainSingleton main, AtomicInteger restartCounter, AtomicInteger pipelineRetry,
-                                      AtomicReference<String> missingSource, AtomicInteger missingSourceTicks) {
+    void checkCapturePipeline(MainSingleton main, CaptureFailures failures, AtomicInteger pipelineRetry,
+                              AtomicReference<String> missingSource, AtomicInteger missingSourceTicks) {
         if (captureSelection != null) {
-            probeCaptureMethod(restartCounter, main);
+            probeCaptureMethod(main);
             return;
         }
         if (!ManagerSingleton.getInstance().pipelineStopping && main.RUNNING && main.FPS_PRODUCER_COUNTER == 0) {
@@ -225,13 +196,13 @@ public class GrabberManager {
                 if (missingSource.getAndSet(null) != null) {
                     log.info("Capture source available again; starting pipeline");
                 }
-                restartCapturePipeline(main, restartCounter,
+                restartCapturePipeline(main, failures,
                         pipeNull ? "pipeNull" : (notPlaying ? "notPlaying" : "tooManyRetries"));
             }
         } else {
             pipelineRetry.set(0);
+            failures.reset();
             if (main.FPS_PRODUCER_COUNTER > 0) {
-                restartCounter.set(0);
                 missingSource.set(null);
                 GrabberSingleton.getInstance().unavailableCaptureSource = null;
             }
@@ -240,27 +211,64 @@ public class GrabberManager {
     }
 
     /**
+     * Cancel the capture task, close the Linux executor owned by this manager,
+     * and stop the current grabber's interpolation worker.
+     */
+    public void shutdownCaptureScheduler() {
+        if (captureTask != null) {
+            captureTask.cancel(false);
+            captureTask = null;
+        }
+        if (linuxCaptureExecutor != null) {
+            linuxCaptureExecutor.shutdownNow();
+            linuxCaptureExecutor = null;
+        }
+        stopFrameGeneration();
+        GrabberSingleton.getInstance().unavailableCaptureSource = null;
+    }
+
+    /**
+     * Stop frame generation on the current video grabber, if one exists.
+     */
+    public void stopFrameGeneration() {
+        if (vc != null) {
+            vc.stopFrameGeneration();
+        }
+    }
+
+    /**
      * Start capture with a new video sink or restart the existing pipeline and its sink.
      *
      * @param main current application state and capture configuration
-     * @param restartCounter number of consecutive pipeline restarts
+     * @param failures consecutive watchdog failures for the active capture settings
      * @param reason watchdog condition that triggered the restart
      */
-    private void restartCapturePipeline(MainSingleton main, AtomicInteger restartCounter, String reason) {
+    void restartCapturePipeline(MainSingleton main, CaptureFailures failures, String reason) {
         if (GrabberSingleton.getInstance().pipe != null) {
             log.info("Restarting pipeline (reason={})", reason);
             GrabberSingleton.getInstance().pipe.stop();
             // The interpolation worker keeps emitting after the video sink stops receiving frames.
             stopFrameGeneration();
-            if (restartCounter.incrementAndGet() >= Constants.MAX_PIPELINE_RESTARTS) {
-                restartWithCompatibleCapture(main);
-                // A successful restart exits the JVM. If it returns, keep the current pipeline usable.
-                restartCounter.set(0);
+            String profile = vc.getCaptureProfile();
+            String method = vc.getCaptureMethod();
+            if (failures.reachedLimit(profile, method)) {
+                restartWithCompatibleCapture(main, profile, method, true);
             }
             vc.configureCaptureCaps();
         } else {
-            startPipeline(restartCounter, main);
-            attachVideoSink();
+            String profile = main.profileArg;
+            String method = main.getConfig().getCaptureMethod();
+            try {
+                startPipeline(main);
+                attachVideoSink();
+            } catch (RuntimeException failure) {
+                linuxPipelineParams = null;
+                if (main.RUNNING && !ManagerSingleton.getInstance().pipelineStopping && failures.reachedLimit(profile, method)) {
+                    restartWithCompatibleCapture(main, profile, method, false);
+                }
+                throw failure;
+            }
+            failures.reset();
         }
         if (!main.isHeadlessMode()) {
             JFrame f = new JFrame(Constants.SCREEN_GRABBER);
@@ -281,14 +289,16 @@ public class GrabberManager {
      * Saves the source-compatible fallback in the profile that the replacement process will load.
      *
      * @param main running instance whose capture pipeline exhausted its retries
+     * @param profile profile at the start of the failing attempt
+     * @param method capture method at the start of the failing attempt
+     * @param restartSameMethod whether to relaunch an existing pipeline whose source has only one backend
      */
-    private void restartWithCompatibleCapture(MainSingleton main) {
-        String profile = vc.getCaptureProfile();
-        if (!Objects.equals(profile, main.profileArg) || !Objects.equals(vc.getCaptureMethod(), main.getConfig().getCaptureMethod())) {
+    void restartWithCompatibleCapture(MainSingleton main, String profile, String method, boolean restartSameMethod) {
+        if (!Objects.equals(profile, main.profileArg) || !Objects.equals(method, main.getConfig().getCaptureMethod())) {
             log.info("Capture settings changed while the watchdog was retrying the previous pipeline");
             return;
         }
-        Configuration.CaptureMethod current = Configuration.CaptureMethod.valueOf(vc.getCaptureMethod());
+        Configuration.CaptureMethod current = Configuration.CaptureMethod.valueOf(method);
         Configuration.CaptureMethod fallback = current.compatibilityFallback(GraphicsEnvironment.isHeadless());
         if (fallback != current) {
             try {
@@ -301,9 +311,63 @@ public class GrabberManager {
                 log.error("Could not save capture method {} for restart, retrying the current pipeline", fallback, e);
                 return;
             }
+        } else if (!restartSameMethod) {
+            return;
         }
         log.error("Pipeline restart limit reached for {}, restarting with profile {}", current, profile);
         NativeExecutor.restartNativeInstance(profile);
+    }
+
+    /**
+     * Try the configured backends until a real video frame reaches the appsink.
+     *
+     * @param main current application state and capture configuration
+     */
+    private void probeCaptureMethod(MainSingleton main) {
+        if (!main.RUNNING || ManagerSingleton.getInstance().pipelineStopping) {
+            return;
+        }
+        try {
+            if (captureProbeStarted == 0) {
+                main.getConfig().setCaptureMethod(captureSelection.current().name());
+                linuxPipelineParams = null;
+                String unavailableSource = getUnavailableCaptureSource();
+                if (unavailableSource != null) {
+                    if (!unavailableSource.equals(probeUnavailableSource)) {
+                        log.warn("Waiting for capture source: {}", unavailableSource);
+                    }
+                    probeUnavailableSource = unavailableSource;
+                    captureRetryAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+                    return;
+                }
+                probeUnavailableSource = null;
+                log.info("Trying capture method {}", captureSelection.current());
+                startPipeline(main);
+                captureProbeFailed.set(false);
+                GrabberSingleton.getInstance().pipe.getBus().connect((Bus.ERROR) (_, code, message) -> {
+                    log.warn("Capture probe failed: {} ({})", message, code);
+                    captureProbeFailed.set(true);
+                });
+                attachVideoSink();
+                if (GrabberSingleton.getInstance().pipe.play() == StateChangeReturn.FAILURE) {
+                    throw new IllegalStateException("GStreamer could not start the capture pipeline");
+                }
+                captureProbeStarted = System.nanoTime();
+            } else if (vc != null && vc.isFrameReceived()) {
+                finishCaptureSelection(main, false);
+            } else if (captureProbeFailed.get()
+                    || System.nanoTime() - captureProbeStarted >= CAPTURE_PROBE_TIMEOUT_NANOS) {
+                failCaptureProbe(main);
+            }
+        } catch (RuntimeException e) {
+            if (e instanceof PipelineManager.MissingCaptureElementException missing) {
+                log.warn("Capture method {} unavailable: missing GStreamer element {}",
+                        main.getConfig().getCaptureMethod(), missing.getElement());
+            } else {
+                log.warn("Capture method {} unavailable", main.getConfig().getCaptureMethod(), e);
+            }
+            failCaptureProbe(main);
+        }
     }
 
     /**
@@ -346,55 +410,58 @@ public class GrabberManager {
     }
 
     /**
-     * Try the configured backends until a real video frame reaches the appsink.
+     * Builds a new screen capture pipeline for the configured method and operating system.
      *
-     * @param restartCounter number of consecutive pipeline restarts
      * @param main current application state and capture configuration
      */
-    private void probeCaptureMethod(AtomicInteger restartCounter, MainSingleton main) {
-        if (!main.RUNNING || ManagerSingleton.getInstance().pipelineStopping) {
-            return;
-        }
-        try {
-            if (captureProbeStarted == 0) {
-                main.getConfig().setCaptureMethod(captureSelection.current().name());
-                linuxPipelineParams = null;
-                String unavailableSource = getUnavailableCaptureSource();
-                if (unavailableSource != null) {
-                    if (!unavailableSource.equals(probeUnavailableSource)) {
-                        log.warn("Waiting for capture source: {}", unavailableSource);
-                    }
-                    probeUnavailableSource = unavailableSource;
-                    captureRetryAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-                    return;
-                }
-                probeUnavailableSource = null;
-                log.info("Trying capture method {}", captureSelection.current());
-                startPipeline(restartCounter, main);
-                captureProbeFailed.set(false);
-                GrabberSingleton.getInstance().pipe.getBus().connect((Bus.ERROR) (_, code, message) -> {
-                    log.warn("Capture probe failed: {} ({})", message, code);
-                    captureProbeFailed.set(true);
-                });
-                attachVideoSink();
-                if (GrabberSingleton.getInstance().pipe.play() == StateChangeReturn.FAILURE) {
-                    throw new IllegalStateException("GStreamer could not start the capture pipeline");
-                }
-                captureProbeStarted = System.nanoTime();
-            } else if (vc != null && vc.isFrameReceived()) {
-                finishCaptureSelection(main, false);
-            } else if (captureProbeFailed.get()
-                    || System.nanoTime() - captureProbeStarted >= CAPTURE_PROBE_TIMEOUT_NANOS) {
-                failCaptureProbe(main);
-            }
-        } catch (RuntimeException e) {
-            if (e instanceof PipelineManager.MissingCaptureElementException missing) {
-                log.warn("Capture method {} unavailable: missing GStreamer element {}",
-                        main.getConfig().getCaptureMethod(), missing.getElement());
+    private void startPipeline(MainSingleton main) {
+        String description;
+        if (NativeExecutor.isWindows()) {
+            String friendlyName = main.getConfig().getCaptureDeviceFriendlyName();
+            if (main.getConfig().getCaptureMethod().equals(Configuration.CaptureMethod.DDUPL_DX11.name())) {
+                String monitorNativePeer = String.valueOf(new DisplayManager().getDisplayInfo(main.getConfig().getMonitorNumber()).getNativePeer());
+                description = PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_WINDOWS_HARDWARE_HANDLE_DX11)
+                        .replace("{0}", monitorNativePeer);
+            } else if (main.getConfig().getCaptureMethod().equals(Configuration.CaptureMethod.DDUPL_DX12.name())) {
+                String monitorNativePeer = String.valueOf(new DisplayManager().getDisplayInfo(main.getConfig().getMonitorNumber()).getNativePeer());
+                description = PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_WINDOWS_HARDWARE_HANDLE_DX12)
+                        .replace("{0}", monitorNativePeer);
             } else {
-                log.warn("Capture method {} unavailable", main.getConfig().getCaptureMethod(), e);
+                description = PipelineManager.setUsbVideoPipelineParams(PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_WINDOWS_EXT_SRC))
+                        .replace("{0}", friendlyName);
             }
-            failCaptureProbe(main);
+        } else if (NativeExecutor.isLinux()) {
+            if (linuxPipelineParams == null) {
+                linuxPipelineParams = PipelineManager.getLinuxPipelineParams(() -> {
+                    if (xdgStreamDetails == null) {
+                        xdgStreamDetails = PipelineManager.getXdgStreamDetails();
+                    }
+                    return xdgStreamDetails;
+                });
+            }
+            String devPath = main.getConfig().hasCaptureDevice() ? main.getConfig().getCaptureDevice().getDevPath() : "";
+            int keepAliveTime = Math.max(1, (1000 / GStreamerGrabber.getTargetFramerate()) / 2);
+            description = linuxPipelineParams
+                    .replace(Constants.PIPEWIRE_KEEPALIVE, String.valueOf(keepAliveTime))
+                    .replace(Constants.FPS_PLACEHOLDER, String.valueOf(GStreamerGrabber.getTargetFramerate()));
+            if (!devPath.isEmpty()) {
+                description = description.replace("{0}", devPath);
+            }
+        } else {
+            description = PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_MAC);
+        }
+        // Linux checks its complete element list before requesting the Wayland portal.
+        if (!NativeExecutor.isLinux() && org.dpsoftware.config.EnvConstants.CUSTOM_GSTREAMER_PIPELINE == null) {
+            PipelineManager.requireCaptureElements(description);
+        }
+        log.info("Starting a new pipeline");
+        Pipeline pipeline = new Pipeline();
+        try {
+            bin = parseCaptureBin(description);
+            GrabberSingleton.getInstance().pipe = pipeline;
+        } catch (RuntimeException e) {
+            pipeline.dispose();
+            throw e;
         }
     }
 
@@ -462,61 +529,28 @@ public class GrabberManager {
     }
 
     /**
-     * Initializes and starts a new pipeline for screen grabbing, resetting the restart counter
-     * and configuring the pipeline based on the operating system and specified parameters.
-     *
-     * @param restartCounter   An AtomicInteger used to track the number of restarts for the pipeline.
-     * @param main             The MainSingleton instance containing shared configuration and state data.
+     * Consecutive watchdog failures for one profile and capture method.
      */
-    private void startPipeline(AtomicInteger restartCounter, MainSingleton main) {
-        String description;
-        if (NativeExecutor.isWindows()) {
-            String friendlyName = main.getConfig().getCaptureDeviceFriendlyName();
-            if (main.getConfig().getCaptureMethod().equals(Configuration.CaptureMethod.DDUPL_DX11.name())) {
-                String monitorNativePeer = String.valueOf(new DisplayManager().getDisplayInfo(main.getConfig().getMonitorNumber()).getNativePeer());
-                description = PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_WINDOWS_HARDWARE_HANDLE_DX11)
-                        .replace("{0}", monitorNativePeer);
-            } else if (main.getConfig().getCaptureMethod().equals(Configuration.CaptureMethod.DDUPL_DX12.name())) {
-                String monitorNativePeer = String.valueOf(new DisplayManager().getDisplayInfo(main.getConfig().getMonitorNumber()).getNativePeer());
-                description = PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_WINDOWS_HARDWARE_HANDLE_DX12)
-                        .replace("{0}", monitorNativePeer);
-            } else {
-                description = PipelineManager.setUsbVideoPipelineParams(PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_WINDOWS_EXT_SRC))
-                        .replace("{0}", friendlyName);
+    static final class CaptureFailures {
+        private String profile;
+        private String method;
+        private int count;
+
+        boolean reachedLimit(String profile, String method) {
+            if (!Objects.equals(this.profile, profile) || !Objects.equals(this.method, method)) {
+                this.profile = profile;
+                this.method = method;
+                count = 0;
             }
-        } else if (NativeExecutor.isLinux()) {
-            if (linuxPipelineParams == null) {
-                linuxPipelineParams = PipelineManager.getLinuxPipelineParams(() -> {
-                    if (xdgStreamDetails == null) {
-                        xdgStreamDetails = PipelineManager.getXdgStreamDetails();
-                    }
-                    return xdgStreamDetails;
-                });
+            if (++count < Constants.MAX_PIPELINE_RESTARTS) {
+                return false;
             }
-            String devPath = main.getConfig().hasCaptureDevice() ? main.getConfig().getCaptureDevice().getDevPath() : "";
-            int keepAliveTime = Math.max(1, (1000 / GStreamerGrabber.getTargetFramerate()) / 2);
-            description = linuxPipelineParams
-                    .replace(Constants.PIPEWIRE_KEEPALIVE, String.valueOf(keepAliveTime))
-                    .replace(Constants.FPS_PLACEHOLDER, String.valueOf(GStreamerGrabber.getTargetFramerate()));
-            if (!devPath.isEmpty()) {
-                description = description.replace("{0}", devPath);
-            }
-        } else {
-            description = PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_MAC);
+            count = 0;
+            return true;
         }
-        // Linux checks its complete element list before requesting the Wayland portal.
-        if (!NativeExecutor.isLinux() && org.dpsoftware.config.EnvConstants.CUSTOM_GSTREAMER_PIPELINE == null) {
-            PipelineManager.requireCaptureElements(description);
-        }
-        log.info("Starting a new pipeline");
-        restartCounter.set(0);
-        Pipeline pipeline = new Pipeline();
-        try {
-            bin = parseCaptureBin(description);
-            GrabberSingleton.getInstance().pipe = pipeline;
-        } catch (RuntimeException e) {
-            pipeline.dispose();
-            throw e;
+
+        private void reset() {
+            count = 0;
         }
     }
 

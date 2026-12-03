@@ -76,13 +76,8 @@ class AutomaticCaptureRecoveryTest {
         main.config = new Configuration();
         main.config.setCaptureMethod(activeMethod);
         var manager = new GrabberManager();
-        manager.vc = mock(GStreamerGrabber.class);
-        when(manager.vc.getCaptureProfile()).thenReturn("Cinema");
-        when(manager.vc.getCaptureMethod()).thenReturn("PIPEWIREXDG_OPENGL");
         try (var storage = mockConstruction(StorageManager.class); var launcher = mockStatic(NativeExecutor.class)) {
-            Method restart = GrabberManager.class.getDeclaredMethod("restartWithCompatibleCapture", MainSingleton.class);
-            restart.setAccessible(true);
-            restart.invoke(manager, main);
+            manager.restartWithCompatibleCapture(main, "Cinema", "PIPEWIREXDG_OPENGL", true);
             assertTrue(storage.constructed().isEmpty());
             launcher.verifyNoInteractions();
         }
@@ -128,15 +123,62 @@ class AutomaticCaptureRecoveryTest {
                 assertEquals("retained", saved.path("extraSetting").asText());
                 return null;
             });
-            Method restart = GrabberManager.class.getDeclaredMethod("restartCapturePipeline", MainSingleton.class,
-                    AtomicInteger.class, String.class);
-            restart.setAccessible(true);
-            var counter = new AtomicInteger(Constants.MAX_PIPELINE_RESTARTS - 2);
-            restart.invoke(manager, main, counter, "notPlaying");
+            var failures = new GrabberManager.CaptureFailures();
+            for (int i = 1; i < Constants.MAX_PIPELINE_RESTARTS; i++) {
+                manager.restartCapturePipeline(main, failures, "notPlaying");
+            }
             launcher.verifyNoInteractions();
             assertEquals(original, Files.readString(profile));
-            restart.invoke(manager, main, counter, "notPlaying");
+            manager.restartCapturePipeline(main, failures, "notPlaying");
             launcher.verify(() -> NativeExecutor.restartNativeInstance("Cinema"));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Previous,PIPEWIREXDG_NVIDIA", "Cinema,PIPEWIREXDG_OPENGL"})
+    void startupFailuresTriggerFallbackForTheFailingProfileAndMethod(String previousProfile, String previousMethod,
+                                                                     @TempDir Path directory) throws Exception {
+        MainSingleton main = new MainSingleton();
+        main.whoAmI = 2;
+        main.RUNNING = true;
+        main.headlessMode = true;
+        main.config = new Configuration();
+        main.profileArg = previousProfile;
+        main.config.setCaptureMethod(previousMethod);
+        Path profile = directory.resolve("2_Cinema.yaml");
+        String original = "captureMethod: PIPEWIREXDG_NVIDIA\nextraSetting: retained\n";
+        Files.writeString(profile, original);
+
+        var manager = new GrabberManager();
+        var failures = new GrabberManager.CaptureFailures();
+        var retries = new AtomicInteger();
+        var missing = new AtomicReference<String>();
+        var missingTicks = new AtomicInteger();
+        var unavailable = new PipelineManager.MissingCaptureElementException("nvcodec", null);
+        try (var singleton = mockStatic(MainSingleton.class); var grabbers = mockStatic(GrabberSingleton.class);
+             var managers = mockStatic(ManagerSingleton.class); var launcher = mockStatic(NativeExecutor.class);
+             var paths = mockStatic(InstanceConfigurer.class); var pipelines = mockStatic(PipelineManager.class)) {
+            singleton.when(MainSingleton::getInstance).thenReturn(main);
+            grabbers.when(GrabberSingleton::getInstance).thenReturn(new GrabberSingleton());
+            managers.when(ManagerSingleton::getInstance).thenReturn(new ManagerSingleton());
+            launcher.when(NativeExecutor::isLinux).thenReturn(true);
+            paths.when(InstanceConfigurer::getConfigPath).thenReturn(directory.toString());
+            pipelines.when(() -> PipelineManager.getLinuxPipelineParams(any())).thenThrow(unavailable);
+            Runnable attempt = () -> manager.checkCapturePipeline(main, failures, retries, missing, missingTicks);
+
+            assertSame(unavailable, assertThrows(PipelineManager.MissingCaptureElementException.class, attempt::run));
+            main.profileArg = "Cinema";
+            main.config.setCaptureMethod("PIPEWIREXDG_NVIDIA");
+            for (int i = 1; i < Constants.MAX_PIPELINE_RESTARTS; i++) {
+                assertThrows(PipelineManager.MissingCaptureElementException.class, attempt::run);
+            }
+            launcher.verify(() -> NativeExecutor.restartNativeInstance(any()), never());
+            assertEquals(original, Files.readString(profile));
+            assertThrows(PipelineManager.MissingCaptureElementException.class, attempt::run);
+            launcher.verify(() -> NativeExecutor.restartNativeInstance("Cinema"));
+            var saved = new YAMLMapper().readTree(profile.toFile());
+            assertEquals("PIPEWIREXDG", saved.path("captureMethod").asText());
+            assertEquals("retained", saved.path("extraSetting").asText());
         }
     }
 
@@ -155,13 +197,8 @@ class AutomaticCaptureRecoveryTest {
              var launcher = mockStatic(NativeExecutor.class)) {
             singleton.when(MainSingleton::getInstance).thenReturn(main);
             paths.when(InstanceConfigurer::getConfigPath).thenReturn(directory.toString());
-            Method restart = GrabberManager.class.getDeclaredMethod("restartWithCompatibleCapture", MainSingleton.class);
-            restart.setAccessible(true);
             GrabberManager manager = new GrabberManager();
-            manager.vc = mock(GStreamerGrabber.class);
-            when(manager.vc.getCaptureMethod()).thenReturn(main.config.getCaptureMethod());
-            when(manager.vc.getCaptureProfile()).thenReturn(main.profileArg);
-            restart.invoke(manager, main);
+            manager.restartWithCompatibleCapture(main, main.profileArg, main.config.getCaptureMethod(), true);
             launcher.verifyNoInteractions();
         }
     }
@@ -225,14 +262,11 @@ class AutomaticCaptureRecoveryTest {
         GStreamerGrabber grabber = mock(GStreamerGrabber.class);
         GrabberManager manager = new GrabberManager();
         manager.vc = grabber;
-        AtomicInteger restartCounter = new AtomicInteger();
+        var failures = new GrabberManager.CaptureFailures();
 
         try (var grabbers = mockStatic(GrabberSingleton.class)) {
             grabbers.when(GrabberSingleton::getInstance).thenReturn(state);
-            Method restart = GrabberManager.class.getDeclaredMethod("restartCapturePipeline", MainSingleton.class,
-                    AtomicInteger.class, String.class);
-            restart.setAccessible(true);
-            restart.invoke(manager, main, restartCounter, "tooManyRetries");
+            manager.restartCapturePipeline(main, failures, "tooManyRetries");
         }
 
         var lifecycle = inOrder(pipeline, grabber);
@@ -241,7 +275,6 @@ class AutomaticCaptureRecoveryTest {
         lifecycle.verify(grabber).configureCaptureCaps();
         lifecycle.verify(pipeline).play();
         assertSame(grabber, manager.vc);
-        assertEquals(1, restartCounter.get());
     }
 
     @ParameterizedTest
@@ -260,21 +293,21 @@ class AutomaticCaptureRecoveryTest {
             managers.when(ManagerSingleton::getInstance).thenReturn(new ManagerSingleton());
             grabbers.when(GrabberSingleton::getInstance).thenReturn(state);
             GrabberManager grabber = new GrabberManager();
-            Method check = GrabberManager.class.getDeclaredMethod("checkCapturePipeline", MainSingleton.class,
-                    AtomicInteger.class, AtomicInteger.class, AtomicReference.class, AtomicInteger.class);
-            check.setAccessible(true);
             var missing = new AtomicReference<String>();
             var ticks = new AtomicInteger();
+            var failures = new GrabberManager.CaptureFailures();
+            for (int i = 1; i < Constants.MAX_PIPELINE_RESTARTS; i++) {
+                assertFalse(failures.reachedLimit(main.profileArg, main.config.getCaptureMethod()));
+            }
             for (int i = 0; i < 4; i++) {
-                check.invoke(grabber, main, new AtomicInteger(), new AtomicInteger(), missing, ticks);
+                grabber.checkCapturePipeline(main, failures, new AtomicInteger(), missing, ticks);
                 assertNotNull(state.unavailableCaptureSource);
                 assertEquals(missing.get(), state.unavailableCaptureSource);
             }
             main.FPS_PRODUCER_COUNTER = 1;
-            var restarts = new AtomicInteger(Constants.MAX_PIPELINE_RESTARTS - 1);
-            check.invoke(grabber, main, restarts, new AtomicInteger(), missing, ticks);
+            grabber.checkCapturePipeline(main, failures, new AtomicInteger(), missing, ticks);
             assertNull(state.unavailableCaptureSource);
-            assertEquals(0, restarts.get());
+            assertFalse(failures.reachedLimit(main.profileArg, main.config.getCaptureMethod()));
             assertNull(missing.get());
         }
     }
@@ -324,10 +357,10 @@ class AutomaticCaptureRecoveryTest {
             Field field = GrabberManager.class.getDeclaredField("captureSelection");
             field.setAccessible(true);
             field.set(grabber, selection);
-            Method probe = GrabberManager.class.getDeclaredMethod("probeCaptureMethod", AtomicInteger.class, MainSingleton.class);
+            Method probe = GrabberManager.class.getDeclaredMethod("probeCaptureMethod", MainSingleton.class);
             probe.setAccessible(true);
             for (int i = 0; i < 8; i++) {
-                probe.invoke(grabber, new AtomicInteger(), main);
+                probe.invoke(grabber, main);
             }
             assertSame(selection, field.get(grabber));
             assertEquals(Configuration.CaptureMethod.USB_VIDEO_NVIDIA, selection.current());
