@@ -24,13 +24,13 @@ class SettingsControllerExitTest {
         boolean[] hidden = {false};
         doAnswer(call -> { hidden[0] = true; return null; }).when(controller).cancel(event);
 
+        // Mockito's default answer for a future calls completedFuture(), which this static mock would intercept again.
+        CompletableFuture<Void> completed = CompletableFuture.completedFuture(null);
         try (MockedStatic<NativeExecutor> nativeExecutor = mockStatic(NativeExecutor.class);
              MockedStatic<Platform> platform = mockStatic(Platform.class);
-             MockedStatic<CompletableFuture> futures = mockStatic(CompletableFuture.class)) {
+             MockedStatic<CompletableFuture> futures = mockStatic(CompletableFuture.class, invocation -> null)) {
             nativeExecutor.when(NativeExecutor::isLinux).thenReturn(linux);
             nativeExecutor.when(NativeExecutor::isWindows).thenReturn(!linux);
-            CompletableFuture<Void> completed = new CompletableFuture<>();
-            completed.complete(null);
             futures.when(() -> CompletableFuture.runAsync(any(Runnable.class))).thenReturn(completed);
             platform.when(() -> Platform.runLater(any())).thenAnswer(call -> {
                 assertTrue(hidden[0], "The window must be hidden before deferring the restart");
@@ -40,7 +40,7 @@ class SettingsControllerExitTest {
             controller.exit(event);
 
             nativeExecutor.verify(NativeExecutor::restartNativeInstanceWithCurrentProfile, never());
-            futures.verifyNoInteractions();
+            futures.verify(() -> CompletableFuture.runAsync(any(Runnable.class)), never());
             ArgumentCaptor<Runnable> uiContinuation = ArgumentCaptor.forClass(Runnable.class);
             platform.verify(() -> Platform.runLater(uiContinuation.capture()));
             uiContinuation.getValue().run();
