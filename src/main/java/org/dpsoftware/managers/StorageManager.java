@@ -227,6 +227,25 @@ public class StorageManager {
     }
 
     /**
+     * Updates the capture method used when the watchdog relaunches the instance.
+     *
+     * @param profile profile to restart, or null for the instance default
+     * @param failing method used by the failing pipeline
+     * @param fallback capture method compatible with the current source
+     * @return true if the failing method was replaced
+     * @throws IOException if the profile cannot be read or replaced
+     */
+    public boolean writeCaptureFallback(String profile, Configuration.CaptureMethod failing, Configuration.CaptureMethod fallback) throws IOException {
+        synchronized (CONFIG_WRITE_LOCK) {
+            return updateConfigFile(configFilename(null, profile), config -> {
+                if (!failing.name().equals(config.path("captureMethod").asText())) return false;
+                config.put("captureMethod", fallback.name());
+                return true;
+            });
+        }
+    }
+
+    /**
      * Reconcile the active serial configuration when its profile, port, and saved rate still match the probe.
      *
      * @param profile      active profile identifier captured at the start of the probe
@@ -767,14 +786,19 @@ public class StorageManager {
         try {
             String serviceFilename = EnvConstants.LUCIFERIN_SERVICE_FILENAME;
             String serviceContent = EnvConstants.LUCIFERIN_SERVICE;
+            Path configHome = Path.of(System.getProperty(Constants.HOME_PATH), Constants.LINUX_CONFIG_PATH);
             if (NativeExecutor.isFlatpak()) {
                 serviceFilename = EnvConstants.LUCIFERIN_FLATPAK_SERVICE_FILENAME;
                 serviceContent = EnvConstants.LUCIFERIN_FLATPAK_SERVICE;
+                String hostConfigHome = System.getenv(EnvConstants.HOST_XDG_CONFIG_HOME);
+                if (hostConfigHome != null && Path.of(hostConfigHome).isAbsolute()) {
+                    configHome = Path.of(hostConfigHome);
+                }
             } else if (NativeExecutor.isSnap()) {
                 serviceFilename = EnvConstants.LUCIFERIN_SNAP_SERVICE_FILENAME;
                 serviceContent = EnvConstants.LUCIFERIN_SNAP_SERVICE;
             }
-            Path serviceDirectory = Path.of(System.getProperty(Constants.HOME_PATH), ".config", "systemd", "user");
+            Path serviceDirectory = configHome.resolve("systemd/user");
             Path serviceFile = serviceDirectory.resolve(serviceFilename);
             Files.createDirectories(serviceDirectory);
             Files.writeString(serviceFile, serviceContent, StandardOpenOption.CREATE_NEW);

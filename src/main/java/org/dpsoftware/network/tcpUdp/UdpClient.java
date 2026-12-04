@@ -26,16 +26,16 @@ import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.audio.AudioSingleton;
 import org.dpsoftware.config.Constants;
-import org.dpsoftware.config.Enums;
 import org.dpsoftware.grabber.GrabberSingleton;
-import org.dpsoftware.managers.NetworkManager;
 import org.dpsoftware.network.NetworkSingleton;
 import org.dpsoftware.utilities.CommonUtility;
 
 import java.awt.*;
 import java.io.IOException;
 import java.net.*;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 
 /**
@@ -62,112 +62,11 @@ public class UdpClient {
      */
     public UdpClient(String deviceIP) throws SocketException, UnknownHostException {
         address = InetAddress.getByName(deviceIP);
-        socket = createSocket(address);
+        // Each datagram carries its destination, so the OS can select the source for that route.
+        socket = new DatagramSocket();
+        log.info("UDP stream socket using OS-selected interface for targetIp={}", address.getHostAddress());
         socket.setSendBufferSize(Constants.UDP_MAX_BUFFER_SIZE);
         setTrafficClass();
-    }
-
-    /**
-     * Create a UDP socket bound to the local interface that can best reach the target device.
-     *
-     * @param targetAddress device IP address
-     * @return UDP socket
-     * @throws SocketException when the socket cannot be created
-     */
-    private DatagramSocket createSocket(InetAddress targetAddress) throws SocketException {
-        InetAddress localBindAddress = findLocalAddressForTarget(targetAddress);
-        if (localBindAddress != null) {
-            DatagramSocket datagramSocket = new DatagramSocket(new InetSocketAddress(localBindAddress, 0));
-            log.info("UDP stream socket bound to localIp={} for targetIp={}",
-                    localBindAddress.getHostAddress(), targetAddress.getHostAddress());
-            return datagramSocket;
-        }
-        log.info("UDP stream socket using OS-selected interface for targetIp={}", targetAddress.getHostAddress());
-        return new DatagramSocket();
-    }
-
-    /**
-     * Find the local IPv4 address that the OS routing table would use for the target device.
-     *
-     * @param targetAddress device IP address
-     * @return matching local IPv4 address, or null if none is found
-     */
-    private InetAddress findLocalAddressForTarget(InetAddress targetAddress) throws SocketException {
-        if (!(targetAddress instanceof Inet4Address) || !NetworkManager.isValidIp(targetAddress.getHostAddress())) {
-            log.debug("UDP stream targetIp={} is not a valid IPv4 candidate for local binding", targetAddress.getHostAddress());
-            return null;
-        }
-        Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
-        while (interfaces.hasMoreElements()) {
-            NetworkInterface networkInterface = interfaces.nextElement();
-            log.debug("Inspecting UDP stream interface name={}, displayName={}, up={}, loopback={}, virtual={}",
-                    networkInterface.getName(), networkInterface.getDisplayName(), networkInterface.isUp(),
-                    networkInterface.isLoopback(), networkInterface.isVirtual());
-            if (!isEligibleNetworkInterface(networkInterface)) {
-                log.debug("Skipping UDP stream interface {} because it is not eligible", networkInterface.getDisplayName());
-                continue;
-            }
-            for (InterfaceAddress interfaceAddress : networkInterface.getInterfaceAddresses()) {
-                InetAddress localAddress = interfaceAddress.getAddress();
-                if (!(localAddress instanceof Inet4Address)) {
-                    continue;
-                }
-                boolean routedViaInterface = isReachableViaInterface(localAddress, targetAddress);
-                log.debug("UDP stream routing check localIp={}, targetIp={}, result={}",
-                        localAddress.getHostAddress(), targetAddress.getHostAddress(), routedViaInterface);
-                if (routedViaInterface) {
-                    log.debug("Selected UDP stream interface {} with localIp={} for targetIp={}",
-                            networkInterface.getDisplayName(), localAddress.getHostAddress(), targetAddress.getHostAddress());
-                    return localAddress;
-                }
-            }
-        }
-        return null;
-    }
-
-    private boolean interfaceMatchesExcludedKeywords(NetworkInterface networkInterface) {
-        String interfaceName = networkInterface.getName() != null ? networkInterface.getName().toLowerCase() : "";
-        String displayName = networkInterface.getDisplayName() != null ? networkInterface.getDisplayName().toLowerCase() : "";
-        return Enums.InterfaceToExclude.contains(interfaceName) || Enums.InterfaceToExclude.contains(displayName);
-    }
-
-    /**
-     * Validate a network interface before using it for UDP streaming.
-     *
-     * @param networkInterface interface to check
-     * @return true if the interface can be used
-     */
-    private boolean isEligibleNetworkInterface(NetworkInterface networkInterface) throws SocketException {
-        if (!networkInterface.isUp()) {
-            return false;
-        }
-        if (networkInterface.isLoopback() || networkInterface.isVirtual() || networkInterface.isPointToPoint()) {
-            return false;
-        }
-        return !interfaceMatchesExcludedKeywords(networkInterface);
-    }
-
-    /**
-     * Check if a target IP is routable via a specific local interface address.
-     *
-     * @param localAddress  local interface address to bind to
-     * @param targetAddress target IP address
-     * @return true if the OS routes the target through the local interface
-     */
-    private boolean isReachableViaInterface(InetAddress localAddress, InetAddress targetAddress) {
-        if (localAddress == null || targetAddress == null || !NetworkManager.isValidIp(targetAddress.getHostAddress())) {
-            return false;
-        }
-        try (DatagramSocket testSocket = new DatagramSocket(null)) {
-            testSocket.bind(new InetSocketAddress(localAddress, 0));
-            testSocket.connect(new InetSocketAddress(targetAddress, UDP_PORT));
-            InetAddress routedVia = testSocket.getLocalAddress();
-            return routedVia != null && routedVia.equals(localAddress);
-        } catch (Exception e) {
-            log.debug("UDP stream routing check failed for localIp={} targetIp={}: {}",
-                    localAddress.getHostAddress(), targetAddress.getHostAddress(), e.getMessage());
-            return false;
-        }
     }
 
     /**

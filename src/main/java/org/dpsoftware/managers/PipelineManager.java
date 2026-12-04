@@ -58,6 +58,7 @@ import org.freedesktop.dbus.messages.constants.MessageTypes;
 import org.freedesktop.dbus.types.UInt32;
 import org.freedesktop.dbus.types.Variant;
 import org.freedesktop.gstreamer.ElementFactory;
+import org.freedesktop.gstreamer.Plugin;
 
 import java.awt.*;
 import java.io.IOException;
@@ -225,6 +226,14 @@ public class PipelineManager {
             pipeline = setUsbVideoPipelineParams(pipeline);
         }
         if (EnvConstants.CUSTOM_GSTREAMER_PIPELINE == null) {
+            if (Configuration.CaptureMethod.isNvidia(method.name())) {
+                // A registry scanned without CUDA can omit factories available to this process.
+                try (Plugin nvcodec = Plugin.loadByName("nvcodec")) {
+                    if (nvcodec == null) {
+                        throw new MissingCaptureElementException("nvcodec", null);
+                    }
+                }
+            }
             requireCaptureElements(pipeline);
         }
         if (method.isPipewire()) {
@@ -254,19 +263,24 @@ public class PipelineManager {
     }
 
     /**
-     * Reject unavailable element factories without invoking GStreamer's pipeline parser.
+     * Rejects unavailable factories before parsing a built-in capture pipeline.
+     * Instantiates CUDA elements to verify that cached factory registrations can still be used.
+     *
+     * @param pipeline built-in capture pipeline description
+     * @throws MissingCaptureElementException if a required factory is missing or a CUDA element cannot be created
      */
-    @SuppressWarnings("all")
     public static void requireCaptureElements(String pipeline) {
         for (String element : captureElements(pipeline)) {
-            ElementFactory factory;
             try {
-                // No autocloseable because this thread must not be terminated
-                factory = ElementFactory.find(element);
+                if (element.startsWith("cuda")) {
+                    // A cached CUDA factory can exist even when nvcodec cannot create the filter.
+                    ElementFactory.make(element, null).dispose();
+                } else {
+                    ElementFactory.find(element).dispose();
+                }
             } catch (IllegalArgumentException failure) {
                 throw new MissingCaptureElementException(element, failure);
             }
-            factory.dispose();
         }
     }
 
