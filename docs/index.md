@@ -21,7 +21,7 @@ a {
 
 > Hotfix release. No firmware update is required if you're already running **Glow Worm Luciferin firmware v6.0.0**.  
 > New users can install the firmware with the **[Glow Worm Luciferin Web Installer](https://sblantipodi.github.io/glow_worm_luciferin/)**.  
-> Existing installations can be updated through the [automatic update feature](https://github.com/sblantipodi/firefly_luciferin/wiki/Luciferin-update-management)**, which updates both the PC software and firmware.  
+> Existing installations can be updated through the **[automatic update feature](https://github.com/sblantipodi/firefly_luciferin/wiki/Luciferin-update-management)**, which updates both the PC software and firmware.  
 > See the **[installation guide](https://github.com/sblantipodi/firefly_luciferin/wiki/Installers-and-binaries)** for detailed instructions.  
 
 ## Changes in this Release
