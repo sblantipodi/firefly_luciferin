@@ -64,8 +64,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Slf4j
 public class NetworkManager implements MqttCallback {
 
-    private static final String MQTT_NIGHT_BRIGHTNESS = "fireflyNightBrightness";
-
     public boolean connected = false;
     String mqttDeviceName;
     Date lastActivity;
@@ -106,8 +104,7 @@ public class NetworkManager implements MqttCallback {
     }
 
     /**
-     * Publishes a command over MQTT or HTTP. MQTT brightness commands sent during night mode
-     * carry a marker so an echo cannot replace the configured brightness.
+     * Publish to a topic
      *
      * @param topic            where to publish the message
      * @param msg              msg for the queue
@@ -117,16 +114,16 @@ public class NetworkManager implements MqttCallback {
      * @return TCP response if it's converted in an HTTP request
      */
     public static TcpResponse publishToTopic(String topic, String msg, boolean forceHttpRequest, boolean retainMsg, int qos) {
-        boolean deviceCommand = topic.equals(getTopic(Constants.TOPIC_DEFAULT_MQTT));
-        if (deviceCommand) FirmwareStateSync.invalidate();
+        if (topic.equals(getTopic(Constants.TOPIC_DEFAULT_MQTT))) FirmwareStateSync.invalidate();
         if (CommonUtility.isSingleDeviceMainInstance() || !CommonUtility.isSingleDeviceMultiScreen()) {
             if (MainSingleton.getInstance().config.isMqttEnable() && !forceHttpRequest && ManagerSingleton.getInstance().client != null) {
-                String mqttMsg = deviceCommand && MainSingleton.getInstance().nightMode ? markNightBrightness(msg) : msg;
-                publishMqttMsq(topic, mqttMsg, retainMsg, qos);
+                String swappedMsg = swapMac(msg, null);
+                publishMqttMsq(topic, swappedMsg, retainMsg, qos);
                 if (MainSingleton.getInstance().config.getSatellites() != null) {
                     for (Map.Entry<String, Satellite> sat : MainSingleton.getInstance().config.getSatellites().entrySet()) {
                         if (!Constants.HTTP_TOPIC_TO_SKIP_FOR_SATELLITES.contains(topic)) {
-                            publishMqttMsq(topic, swapMac(mqttMsg, sat.getValue()), retainMsg, qos);
+                            swappedMsg = swapMac(msg, sat.getValue());
+                            publishMqttMsq(topic, swappedMsg, retainMsg, qos);
                         }
                     }
                 }
@@ -137,24 +134,6 @@ public class NetworkManager implements MqttCallback {
             }
         }
         return null;
-    }
-
-    /**
-     * Marks a device command whose brightness already includes Firefly's night mode reduction.
-     *
-     * @param message outgoing MQTT payload
-     * @return payload with the marker if it contains a brightness value
-     */
-    private static String markNightBrightness(String message) {
-        try {
-            if (CommonUtility.JSON_MAPPER.readTree(message) instanceof ObjectNode command
-                    && command.hasNonNull(Constants.MQTT_BRIGHTNESS)) {
-                return command.put(MQTT_NIGHT_BRIGHTNESS, true).toString();
-            }
-        } catch (JsonProcessingException e) {
-            log.debug("Unable to mark the night mode brightness command", e);
-        }
-        return message;
     }
 
     /**
@@ -396,10 +375,10 @@ public class NetworkManager implements MqttCallback {
     }
 
     /**
-     * Applies MQTT set commands while preserving the configured brightness when night mode output is echoed.
+     * Manage MQTT set topic
      *
-     * @param message MQTT command
-     * @throws IOException if the command cannot be decoded
+     * @param message mqtt message
+     * @throws JsonProcessingException something went wrong during JSON processing
      */
     private static void manageMqttSetTopic(MqttMessage message) throws IOException {
         JsonNode mqttmsg = CommonUtility.JSON_MAPPER.readTree(message.getPayload());
@@ -420,7 +399,7 @@ public class NetworkManager implements MqttCallback {
                 MainSingleton.getInstance().config.setWhiteTemperature(mqttmsg.get(Constants.WHITE_TEMP).asInt());
             }
         }
-        if (mqttmsg.hasNonNull(Constants.MQTT_BRIGHTNESS) && !mqttmsg.path(MQTT_NIGHT_BRIGHTNESS).asBoolean()) {
+        if (mqttmsg.get(Constants.MQTT_BRIGHTNESS) != null) {
             MainSingleton.getInstance().config.setBrightness(mqttmsg.get(Constants.MQTT_BRIGHTNESS).asInt());
         }
     }
