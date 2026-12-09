@@ -166,8 +166,8 @@ public class ImageProcessor {
 
     /**
      * Float-based color correction pipeline that avoids intermediate quantization.
-     * Computes the average from raw channel sums, applies HSL corrections, gamma, luminosity threshold,
-     * night light, and brightness limiter all in floating-point. Converts to 8-bit only at the end.
+     * Computes the average from raw channel sums and applies HSL corrections, gamma, luminosity threshold,
+     * and night light in floating point. The returned color is converted to 8-bit later in the capture pipeline.
      *
      * @param r          sum of red channel values
      * @param g          sum of green channel values
@@ -185,6 +185,7 @@ public class ImageProcessor {
      * Capture-loop variant that keeps one LUT snapshot per frame and reuses a caller-owned RGB buffer.
      * The scratch array must have three elements when the LUT is enabled and must not be shared by
      * concurrent callers. Returned colors do not retain the scratch array.
+     * Peak brightness is checked against the effective brightness when the frame is sent.
      */
     static ColorFloat correctColors(int r, int g, int b, int pickNumber, boolean active,
                                     CubeLutToneMap.ToneMapper mapper, float[] lutOutput) {
@@ -220,15 +221,6 @@ public class ImageProcessor {
                 case 1 -> removeBlueAndMakeItWarm(adjusted, 0.15f, 0.35f, 0.0f);
                 default -> adjusted;
             };
-        }
-        // Brightness limiter to limit strobo effect
-        if (MainSingleton.getInstance().config.getBrightnessLimiter() != 1.0F) {
-            float[] hsl = ColorUtilities.RGBtoHSLFloat(adjusted.r(), adjusted.g(), adjusted.b());
-            if (hsl[2] >= MainSingleton.getInstance().config.getBrightnessLimiter()) {
-                hsl[2] = MainSingleton.getInstance().config.getBrightnessLimiter();
-            }
-            float[] rgb = ColorUtilities.HSLtoRGBFloat(hsl[0], hsl[1], hsl[2]);
-            adjusted = new ColorFloat(rgb[0], rgb[1], rgb[2]);
         }
         if (!active) adjusted = ColorFloat.BLACK;
         return adjusted;

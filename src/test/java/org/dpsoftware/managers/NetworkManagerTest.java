@@ -22,31 +22,82 @@
 package org.dpsoftware.managers;
 
 import javafx.application.Platform;
+import org.dpsoftware.FireflyLuciferin;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Configuration;
+import org.dpsoftware.config.Constants;
 import org.dpsoftware.gui.GuiManager;
+import org.dpsoftware.utilities.CommonUtility;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
 import org.eclipse.paho.client.mqttv3.MqttException;
+import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /**
  * Unit tests for MQTT connection state and IPv4 validation.
  */
 class NetworkManagerTest {
+
+    /**
+     * Verifies that MQTT echoes preserve the normal brightness when night mode is disabled at 0%.
+     *
+     * @throws Exception if a command cannot be published or decoded
+     */
+    @Test
+    void disablingNightModeRestoresBrightnessAfterMqttEcho() throws Exception {
+        MainSingleton main = new MainSingleton();
+        main.config = new Configuration();
+        main.config.setBrightness(255);
+        main.config.setFullFirmware(true);
+        main.config.setWirelessStream(true);
+        main.config.setMqttEnable(true);
+        main.config.setNightModeFrom("11:00");
+        main.config.setNightModeTo("11:00");
+        main.config.setNightModeBrightness("20%");
+        ManagerSingleton state = new ManagerSingleton();
+        state.client = mock(MqttClient.class);
+        try (var singleton = mockStatic(MainSingleton.class);
+             var managers = mockStatic(ManagerSingleton.class);
+             var utility = mockStatic(CommonUtility.class, CALLS_REAL_METHODS)) {
+            singleton.when(MainSingleton::getInstance).thenReturn(main);
+            managers.when(ManagerSingleton::getInstance).thenReturn(state);
+            utility.when(CommonUtility::getDeviceToUse).thenReturn(null);
+            NetworkManager network = mock(NetworkManager.class, CALLS_REAL_METHODS);
+            String topic = NetworkManager.getTopic(Constants.TOPIC_DEFAULT_MQTT);
+            var commands = ArgumentCaptor.forClass(MqttMessage.class);
+
+            FireflyLuciferin.checkForNightMode();
+            verify(state.client).publish(eq(topic), commands.capture());
+            MqttMessage reduced = commands.getValue();
+            assertEquals(204, CommonUtility.JSON_MAPPER.readTree(reduced.getPayload()).path(Constants.MQTT_BRIGHTNESS).asInt());
+            network.messageArrived(topic, reduced);
+
+            main.config.setNightModeBrightness("0%");
+            FireflyLuciferin.checkForNightMode();
+            verify(state.client, times(2)).publish(eq(topic), commands.capture());
+            MqttMessage restored = commands.getValue();
+            assertEquals(255, CommonUtility.JSON_MAPPER.readTree(restored.getPayload()).path(Constants.MQTT_BRIGHTNESS).asInt());
+            network.messageArrived(topic, reduced);
+            assertEquals(255, main.config.getBrightness());
+
+            network.messageArrived(topic, new MqttMessage("{\"brightness\":160}".getBytes(StandardCharsets.UTF_8)));
+            assertEquals(160, main.config.getBrightness());
+        }
+    }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})

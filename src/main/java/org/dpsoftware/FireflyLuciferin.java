@@ -136,9 +136,9 @@ public class FireflyLuciferin extends Application {
     }
 
     /**
-     * Set brightness
+     * Sends the effective brightness to full firmware when night mode changes state.
      *
-     * @param tempNightMode previous value
+     * @param tempNightMode whether night mode was active before the check
      */
     private static void setNightBrightness(boolean tempNightMode) {
         MainSingleton main = MainSingleton.getInstance();
@@ -247,23 +247,38 @@ public class FireflyLuciferin extends Application {
     }
 
     /**
-     * Activate/deactivate night mode
+     * Evaluates the configured night mode schedule and updates the device on a state change.
      */
     public static void checkForNightMode() {
         MainSingleton main = MainSingleton.getInstance();
-        var tempNightMode = main.nightMode;
-        if (!(main.getConfig().getNightModeBrightness().equals(Constants.PERCENTAGE_OFF)) && main.getConfig().isToggleLed()) {
-            LocalTime from = LocalTime.now();
-            LocalTime to = LocalTime.now();
-            from = from.withHour(LocalTime.parse(main.getConfig().getNightModeFrom()).getHour());
-            from = from.withMinute(LocalTime.parse(main.getConfig().getNightModeFrom()).getMinute());
-            to = to.withHour(LocalTime.parse(main.getConfig().getNightModeTo()).getHour());
-            to = to.withMinute(LocalTime.parse(main.getConfig().getNightModeTo()).getMinute());
-            main.nightMode = (LocalTime.now().isAfter(from) || LocalTime.now().isBefore(to));
-            setNightBrightness(tempNightMode);
-        } else {
+        Configuration config = main.getConfig();
+        if (!config.isToggleLed()) {
             main.nightMode = false;
+            return;
         }
+        boolean previousNightMode = main.nightMode;
+        main.nightMode = !Constants.PERCENTAGE_OFF.equals(config.getNightModeBrightness())
+                && isWithinNightModeSchedule(LocalTime.now(),
+                LocalTime.parse(config.getNightModeFrom()), LocalTime.parse(config.getNightModeTo()));
+        setNightBrightness(previousNightMode);
+    }
+
+    /**
+     * Checks a daily schedule with an inclusive start and an exclusive end.
+     * A start after the end wraps past midnight. Matching times cover the entire day.
+     *
+     * @param now  local time to check
+     * @param from configured start time
+     * @param to   configured end time
+     * @return true when the local time falls within the schedule
+     */
+    static boolean isWithinNightModeSchedule(LocalTime now, LocalTime from, LocalTime to) {
+        boolean atOrAfterStart = !now.isBefore(from);
+        boolean beforeEnd = now.isBefore(to);
+        if (from.isBefore(to)) {
+            return atOrAfterStart && beforeEnd;
+        }
+        return atOrAfterStart || beforeEnd;
     }
 
     /**
@@ -512,10 +527,47 @@ public class FireflyLuciferin extends Application {
     }
 
     /**
-     * Send color stream to the microcontroller
-     * using DPsoftware Checksum
+     * Limits colors whose brightest channel would exceed the peak after device brightness is applied.
+     * Each clipped color keeps its RGB proportions.
      *
-     * @param leds array of LEDs containing the average color to display on the LED
+     * @param leds       original frame colors
+     * @param brightness brightness that the firmware applies, from 0 to 255
+     * @param peak       maximum output brightness as a fraction of full brightness
+     * @return frame colors with the peak limit applied where needed
+     */
+    static Color[] capFrameBrightness(Color[] leds, int brightness, float peak) {
+        float maxOutput = peak * 255;
+        if (brightness <= maxOutput) {
+            return leds;
+        }
+        int maxChannel = (int) (maxOutput * 255 / brightness);
+        Color[] capped = leds.clone();
+        for (int i = 0; i < capped.length; i++) {
+            Color color = leds[i];
+            int brightest = Math.max(color.getRed(), Math.max(color.getGreen(), color.getBlue()));
+            if (brightest > maxChannel) {
+                capped[i] = new Color(color.getRed() * maxChannel / brightest,
+                        color.getGreen() * maxChannel / brightest, color.getBlue() * maxChannel / brightest);
+            }
+        }
+        return capped;
+    }
+
+    /**
+     * Returns the brightness sent with a frame, including an active audio override.
+     *
+     * @return brightness in the firmware's 0–255 range
+     */
+    private static int getFrameBrightness() {
+        int audioBrightness = AudioSingleton.getInstance().AUDIO_BRIGHTNESS;
+        return audioBrightness == 255 ? CommonUtility.getNightBrightness() : audioBrightness;
+    }
+
+    /**
+     * Applies the peak limit to the outgoing LED frame and sends it to the microcontroller.
+     *
+     * @param leds colors to display on the LEDs
+     * @throws IOException if the serial frame cannot be written
      */
     private void sendColors(Color[] leds) throws IOException {
         MainSingleton main = MainSingleton.getInstance();
@@ -541,6 +593,12 @@ public class FireflyLuciferin extends Application {
         }
         int i = 0;
         if (leds != null && leds[0] != null) {
+            Configuration config = main.getConfig();
+            float peak = config.getBrightnessLimiter();
+            if (peak < 1.0f) {
+                int brightness = config.isEnableLDR() ? 255 : getFrameBrightness();
+                leds = capFrameBrightness(leds, brightness, peak);
+            }
             if (main.getConfig().isFullFirmware() && main.getConfig().isWirelessStream()) {
                 // Single part stream
                 if (main.ledNumber < Constants.FIRST_CHUNK || !Constants.JSON_STREAM) {
@@ -584,7 +642,7 @@ public class FireflyLuciferin extends Application {
             ledStr.append(Constants.STREAM);
         } else {
             ledStr.append(ledNum).append(",");
-            ledStr.append((AudioSingleton.getInstance().AUDIO_BRIGHTNESS == 255 ? CommonUtility.getNightBrightness() : AudioSingleton.getInstance().AUDIO_BRIGHTNESS)).append(",");
+            ledStr.append(getFrameBrightness()).append(",");
             firstChunk = Constants.MAX_CHUNK;
         }
         switch (chunkNumber) {
