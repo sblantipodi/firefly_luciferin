@@ -24,6 +24,8 @@ package org.dpsoftware.config;
 import ch.qos.logback.classic.Level;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -157,6 +159,17 @@ public class Configuration implements Cloneable {
     private int topLed;
     // White temperature for color correction (Kelvin)
     private int whiteTemperature = Constants.DEFAULT_WHITE_TEMP;
+    /**
+     * -- GETTER --
+     * Returns the global RGB gains for the outgoing LED frames.
+     *
+     * @return the configured white-balance percentages for red, green, and blue
+     * -- SETTER --
+     * Sets the global RGB gains for subsequent outgoing LED frames.
+     * @param whiteBalance the white-balance percentages for red, green, and blue
+     */
+    @JsonSetter(nulls = Nulls.SKIP)
+    private volatile WhiteBalance whiteBalance = WhiteBalance.NEUTRAL;
     private Map<String, Satellite> satellites = new LinkedHashMap<>();
     private boolean wirelessStream = false;
     private String algo = Enums.Algo.AVG_COLOR.getBaseI18n();

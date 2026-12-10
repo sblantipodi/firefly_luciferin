@@ -44,7 +44,7 @@ import java.util.regex.Pattern;
  */
 final class ConfigurationPayload {
 
-    private static final List<String> EXCLUDED_FIELDS = List.of("hueMap", "ledMatrix", "colorChooserHex", WebFieldNames.SERIAL_PORT);
+    private static final List<String> EXCLUDED_FIELDS = List.of("hueMap", "whiteBalance", "ledMatrix", "colorChooserHex", WebFieldNames.SERIAL_PORT);
     private static final List<String> LED_FIELDS = List.of(WebFieldNames.TOP_LED, WebFieldNames.LEFT_LED,
             WebFieldNames.RIGHT_LED, WebFieldNames.BOTTOM_LEFT_LED, WebFieldNames.BOTTOM_RIGHT_LED,
             WebFieldNames.BOTTOM_ROW_LED);

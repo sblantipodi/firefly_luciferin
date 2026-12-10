@@ -4,11 +4,11 @@
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
 <?import javafx.scene.text.Font?>
-<AnchorPane xmlns:fx="http://javafx.com/fxml/1" minHeight="0.0" minWidth="0.0" prefHeight="300.0" prefWidth="643.0"
+<AnchorPane xmlns:fx="http://javafx.com/fxml/1" minHeight="0.0" minWidth="0.0" prefHeight="364.0" prefWidth="643.0"
             styleClass="roundedBordersDialog" stylesheets="@css/main.css" xmlns="http://javafx.com/javafx/17.0.12"
             fx:controller="org.dpsoftware.gui.controllers.ColorCorrectionDialogController">
 
-    <GridPane maxHeight="-Infinity" maxWidth="-Infinity" minHeight="-Infinity" minWidth="-Infinity" prefHeight="300.0"
+    <GridPane maxHeight="-Infinity" maxWidth="-Infinity" minHeight="-Infinity" minWidth="-Infinity" prefHeight="364.0"
               prefWidth="643.0">
         <columnConstraints>
             <ColumnConstraints hgrow="SOMETIMES" prefWidth="60.0"/>
@@ -28,6 +28,7 @@
             <RowConstraints vgrow="SOMETIMES"/>
             <RowConstraints vgrow="SOMETIMES"/>
             <RowConstraints prefHeight="35.0" vgrow="SOMETIMES"/>
+            <RowConstraints fx:id="whiteBalanceRow" prefHeight="44.0" vgrow="SOMETIMES"/>
             <RowConstraints prefHeight="25.0" vgrow="SOMETIMES"/>
         </rowConstraints>
         <padding>
@@ -91,7 +92,7 @@
             </padding>
         </Slider>
         <HBox nodeOrientation="RIGHT_TO_LEFT" prefWidth="200.0" GridPane.columnIndex="4" GridPane.halignment="RIGHT"
-              GridPane.rowIndex="9">
+              GridPane.rowIndex="10">
             <Button minWidth="60.0" mnemonicParsing="false" onMouseClicked="#close" text="%fxml.dialog.cancel">
                 <HBox.margin>
                     <Insets/>
@@ -195,13 +196,52 @@
             </Slider>
         </HBox>
         <VBox prefWidth="60.0" GridPane.rowIndex="8">
-            <Label fx:id="whiteGreyLabel" alignment="TOP_LEFT" contentDisplay="TOP" maxHeight="45.0" prefHeight="31.0"
-                   text="%fxml.misctab.whitetemp" wrapText="true">
+            <Label fx:id="whiteGreyLabel" alignment="TOP_LEFT" contentDisplay="TOP" maxHeight="79.0" prefHeight="31.0"
+                   prefWidth="60.0" text="%fxml.misctab.whitetemp" wrapText="true">
                 <VBox.margin>
                     <Insets/>
                 </VBox.margin>
             </Label>
         </VBox>
+        <HBox fx:id="whiteBalanceSliders" alignment="CENTER_LEFT" spacing="14.0" styleClass="white-balance-panel"
+              GridPane.columnSpan="6" GridPane.rowIndex="9">
+            <GridPane.margin>
+                <Insets bottom="12.0" top="0.0"/>
+            </GridPane.margin>
+            <Label minHeight="-Infinity" minWidth="100.0" prefHeight="18.0" prefWidth="100.0"
+                   styleClass="white-balance-title" text="%fxml.colorcorrection.white.balance" wrapText="true"/>
+            <GridPane alignment="CENTER" hgap="12.0" HBox.hgrow="ALWAYS">
+                <columnConstraints>
+                    <ColumnConstraints percentWidth="33.3333"/>
+                    <ColumnConstraints percentWidth="33.3333"/>
+                    <ColumnConstraints percentWidth="33.3334"/>
+                </columnConstraints>
+                <HBox alignment="CENTER_LEFT" spacing="5.0" GridPane.columnIndex="0">
+                    <Label minWidth="14.0" text="R"/>
+                    <Slider fx:id="whiteBalanceRed" accessibleText="%fxml.colorcorrection.red" blockIncrement="1.0"
+                            majorTickUnit="10.0" minorTickCount="9" snapToTicks="true" styleClass="redSaturation"
+                            value="100.0" HBox.hgrow="ALWAYS"/>
+                    <Label fx:id="whiteBalanceRedValue" alignment="CENTER_RIGHT" minWidth="36.0"/>
+                </HBox>
+                <HBox alignment="CENTER_LEFT" spacing="5.0" GridPane.columnIndex="1">
+                    <Label minWidth="14.0" text="G"/>
+                    <Slider fx:id="whiteBalanceGreen" accessibleText="%fxml.colorcorrection.green" blockIncrement="1.0"
+                            majorTickUnit="10.0" minorTickCount="9" snapToTicks="true" styleClass="greenSaturation"
+                            value="100.0" HBox.hgrow="ALWAYS"/>
+                    <Label fx:id="whiteBalanceGreenValue" alignment="CENTER_RIGHT" minWidth="36.0"/>
+                </HBox>
+                <HBox alignment="CENTER_LEFT" spacing="5.0" GridPane.columnIndex="2">
+                    <Label minWidth="14.0" text="B"/>
+                    <Slider fx:id="whiteBalanceBlue" accessibleText="%fxml.colorcorrection.blue" blockIncrement="1.0"
+                            majorTickUnit="10.0" minorTickCount="9" snapToTicks="true" styleClass="blueSaturation"
+                            value="100.0" HBox.hgrow="ALWAYS"/>
+                    <Label fx:id="whiteBalanceBlueValue" alignment="CENTER_RIGHT" minWidth="36.0"/>
+                </HBox>
+                <rowConstraints>
+                    <RowConstraints/>
+                </rowConstraints>
+            </GridPane>
+        </HBox>
         <Slider fx:id="redHue" blockIncrement="2.0" majorTickUnit="2.0" max="30.0" min="-30.0" minorTickCount="0"
                 showTickMarks="true" snapToTicks="true" styleClass="redHueTestImage" GridPane.columnIndex="3"
                 GridPane.rowIndex="1">
@@ -253,15 +293,16 @@
                 <Insets left="6.0" right="6.0" top="-3.0"/>
             </GridPane.margin>
         </ComboBox>
-        <HBox prefHeight="100.0" prefWidth="200.0" GridPane.columnSpan="4" GridPane.rowIndex="9">
+        <HBox prefHeight="100.0" prefWidth="200.0" GridPane.columnSpan="4" GridPane.rowIndex="10">
             <Button minWidth="60.0" mnemonicParsing="false" onMouseClicked="#saveAndClose" text="%fxml.dialog.ok"
-                    GridPane.rowIndex="9">
+                    GridPane.rowIndex="10">
                 <GridPane.margin>
                     <Insets/>
                 </GridPane.margin>
             </Button>
             <ToggleButton fx:id="latencyTestToggle" minWidth="100.0" mnemonicParsing="false"
-                          onMouseClicked="#latencyTest" text="%fxml.colorcorrection.latency.test" GridPane.rowIndex="9">
+                          onMouseClicked="#latencyTest" text="%fxml.colorcorrection.latency.test"
+                          GridPane.rowIndex="10">
                 <GridPane.margin>
                     <Insets/>
                 </GridPane.margin>

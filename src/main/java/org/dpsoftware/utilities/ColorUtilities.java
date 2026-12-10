@@ -22,7 +22,9 @@
 package org.dpsoftware.utilities;
 
 import org.dpsoftware.MainSingleton;
-import org.dpsoftware.config.Constants;
+import org.dpsoftware.config.Configuration;
+import org.dpsoftware.grabber.ColorFloat;
+import org.dpsoftware.grabber.ImageProcessor;
 import org.dpsoftware.managers.dto.ColorRGBW;
 
 import java.awt.*;
@@ -347,39 +349,32 @@ public class ColorUtilities {
     }
 
     /**
-     * Apply white temp correction on RGB color, this is not a complete algorithm because we
-     * don't have white channel on monitors, this is used for test canvas only, real full algorithm runs on
-     * Glow Worm Luciferin Firmware
+     * Estimates the LED channel values for the preview using the configured temperature, white balance,
+     * brightness, and RGB or RGBW mode.
      *
-     * @param r red channel
-     * @param g green channel
-     * @param b blue channel
-     * @return RGB color
+     * @param r input red component on the 0 to 255 scale
+     * @param g input green component on the 0 to 255 scale
+     * @param b input blue component on the 0 to 255 scale
+     * @return estimated red, green, blue, and white values on the 0 to 255 scale
      */
     public static ColorRGBW calculateRgbMode(int r, int g, int b) {
-        int[] colorCorrectionRGB = {0, 0, 0};
-        int whiteTempInUse = MainSingleton.getInstance().config.getWhiteTemperature();
-        int w;
-        w = r < g ? (Math.min(r, b)) : (Math.min(g, b));
-        if (MainSingleton.getInstance().config.getColorMode() == 2) {
-            // subtract white in accurate mode
+        Configuration config = MainSingleton.getInstance().config;
+        Color adjusted = config.getWhiteBalance().apply(
+                ImageProcessor.applyWhiteTemperature(new ColorFloat(r, g, b), config.getWhiteTemperature()).toColor());
+        r = adjusted.getRed();
+        g = adjusted.getGreen();
+        b = adjusted.getBlue();
+
+        // Match Glow Worm's RGBW extraction in the calibration preview.
+        int mode = config.getColorMode();
+        int w = mode == 2 || mode == 3 ? Math.min(r, Math.min(g, b)) : 0;
+        if (mode == 2) {
             r -= w;
             g -= w;
             b -= w;
-        } else if (MainSingleton.getInstance().config.getColorMode() == 4) {
-            // RGB only, turn off white led
-            w = 0;
         }
-        if (whiteTempInUse != Constants.DEFAULT_WHITE_TEMP) {
-            colorKtoRGB(colorCorrectionRGB, whiteTempInUse);
-            int[] rgb = new int[3];
-            rgb[0] = (colorCorrectionRGB[0] * r) / 255; // correct R
-            rgb[1] = (colorCorrectionRGB[1] * g) / 255; // correct G
-            rgb[2] = (colorCorrectionRGB[2] * b) / 255; // correct B
-            return new ColorRGBW(applyBrightnessCorrection(rgb[0]), applyBrightnessCorrection(rgb[1]), applyBrightnessCorrection(rgb[2]), applyBrightnessCorrection(w));
-        } else {
-            return new ColorRGBW(applyBrightnessCorrection(r), applyBrightnessCorrection(g), applyBrightnessCorrection(b), applyBrightnessCorrection(w));
-        }
+        return new ColorRGBW(applyBrightnessCorrection(r), applyBrightnessCorrection(g),
+                applyBrightnessCorrection(b), applyBrightnessCorrection(w));
     }
 
     /**

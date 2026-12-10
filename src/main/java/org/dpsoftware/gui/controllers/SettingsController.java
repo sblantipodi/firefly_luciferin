@@ -291,9 +291,10 @@ public class SettingsController {
     }
 
     /**
-     * Save button event
+     * Saves the settings and active white-balance gains to the selected configuration file.
      *
-     * @param e event
+     * @param e           input event that triggered the save
+     * @param profileName explicit profile file name, or {@code null} to use the active profile's configuration file
      */
     @FXML
     public void save(InputEvent e, String profileName) {
@@ -308,6 +309,7 @@ public class SettingsController {
                 config = new StorageManager().readProfileInUseConfig();
                 config.setHueMap(hueMap);
                 config.setRuntimeLogLevel(MainSingleton.getInstance().config.getRuntimeLogLevel());
+                config.setWhiteBalance(MainSingleton.getInstance().config.getWhiteBalance());
                 // Carry the in-memory LED matrices (incl. tile positions moved in the GUI)
                 // onto the disk-loaded config so they are preserved, not regenerated, on save.
                 config.setLedMatrix(MainSingleton.getInstance().config.getLedMatrix());

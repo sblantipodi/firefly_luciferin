@@ -223,6 +223,18 @@
     -fx-border-color: #d9d9d9;
 }
 
+.white-balance-panel {
+    -fx-background-color: ladder(-fx-base, rgba(255, 255, 255, 0.04) 49%, rgba(0, 0, 0, 0.025) 51%);
+    -fx-background-radius: 6;
+    -fx-border-color: ladder(-fx-base, rgba(255, 255, 255, 0.19) 49%, rgba(0, 0, 0, 0.17) 51%);
+    -fx-border-radius: 6;
+    -fx-padding: 7 11 7 11;
+}
+
+.white-balance-title {
+    -fx-font-weight: bold;
+}
+
 .dialoglabel {
     -fx-text-fill: #646464;
     -fx-font-weight: bold;

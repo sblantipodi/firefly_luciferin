@@ -504,24 +504,40 @@ public class ImageProcessor {
     }
 
     /**
-     * Adjust white balance via Firefly Luciferin. This method kicks in when screen capture is active.
-     * When screen capture is not active white balance is done via the Glow Worm Luciferin firmware.
+     * Applies the configured color temperature to the captured LED colors in place.
      *
-     * @param leds to adjust
+     * @param leds frame of floating-point RGB colors whose entries receive the temperature correction
      */
     public static void adjustStripWhiteBalance(ColorFloat[] leds) {
-        int tempOffset = MainSingleton.getInstance().config.getWhiteTemperature();
-        if (tempOffset != 65) {
-            if (tempOffset < 65) {
-                tempOffset = 65 - tempOffset;
-            } else {
-                tempOffset = -(tempOffset - 65);
-            }
-            tempOffset = tempOffset * 20;
+        int whiteTemperature = MainSingleton.getInstance().config.getWhiteTemperature();
+        if (whiteTemperature != Constants.DEFAULT_WHITE_TEMP) {
+            int tempOffset = whiteTemperatureOffset(whiteTemperature);
             for (int i = 0; i < leds.length; i++) {
                 leds[i] = adjustWhiteBalance(leds[i], tempOffset);
             }
         }
+    }
+
+    /**
+     * Applies the capture pipeline's color temperature to a calibration sample.
+     *
+     * @param color            sample RGB components on the 0 to 255 scale
+     * @param whiteTemperature configured temperature in hundreds of kelvin, with 65 representing 6500 K
+     * @return the sample at the neutral temperature or the temperature-adjusted color otherwise
+     */
+    public static ColorFloat applyWhiteTemperature(ColorFloat color, int whiteTemperature) {
+        return whiteTemperature == Constants.DEFAULT_WHITE_TEMP
+                ? color : adjustWhiteBalance(color, whiteTemperatureOffset(whiteTemperature));
+    }
+
+    /**
+     * Converts a configured color temperature to the offset used by the capture pipeline.
+     *
+     * @param whiteTemperature configured temperature in hundreds of kelvin
+     * @return signed correction offset, with positive values warming the color and negative values cooling it
+     */
+    private static int whiteTemperatureOffset(int whiteTemperature) {
+        return (Constants.DEFAULT_WHITE_TEMP - whiteTemperature) * 20;
     }
 
     /**

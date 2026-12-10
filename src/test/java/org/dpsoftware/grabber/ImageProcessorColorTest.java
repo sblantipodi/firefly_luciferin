@@ -24,18 +24,21 @@ package org.dpsoftware.grabber;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
+import org.dpsoftware.config.WhiteBalance;
 import org.dpsoftware.gui.controllers.ColorCorrectionDialogController;
 import org.dpsoftware.lut.CubeLutToneMap;
+import org.dpsoftware.utilities.ColorUtilities;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import java.awt.*;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Unit tests for the pure-math color correction methods in {@link ImageProcessor}.
@@ -223,6 +226,28 @@ class ImageProcessorColorTest {
     }
 
     // --- adjustWhiteBalance ---
+
+    /**
+     * Checks that the preview scales RGB before computing the white channel for each firmware color mode.
+     *
+     * @param mode  firmware color mode code
+     * @param red   expected red output at full brightness
+     * @param green expected green output at full brightness
+     * @param blue  expected blue output at full brightness
+     * @param white expected white output at full brightness
+     */
+    @ParameterizedTest
+    @CsvSource({"1,255,235,255,0", "2,20,0,20,235", "3,255,235,255,235", "4,255,235,255,0", "5,255,235,255,0"})
+    void whiteBalancePreviewUsesCorrectedRgbBeforeExtractingWhite(int mode, int red, int green, int blue, int white) {
+        mockedInstance.config.setBrightness(255);
+        mockedInstance.config.setColorMode(mode);
+        mockedInstance.config.setWhiteBalance(new WhiteBalance(100, 92, 100));
+
+        var result = ColorUtilities.calculateRgbMode(255, 255, 255);
+
+        assertArrayEquals(new int[]{red, green, blue, white},
+                new int[]{result.getRed(), result.getGreen(), result.getBlue(), result.getWhite()});
+    }
 
     @Test
     void adjustWhiteBalance_warmerTemperatureIncreasesRed() {

@@ -564,9 +564,9 @@ public class FireflyLuciferin extends Application {
     }
 
     /**
-     * Applies the peak limit to the outgoing LED frame and sends it to the microcontroller.
+     * Applies white balance and the peak brightness limit before sending an LED frame to the microcontroller.
      *
-     * @param leds colors to display on the LEDs
+     * @param leds source LED colors before strip orientation and output correction
      * @throws IOException if the serial frame cannot be written
      */
     private void sendColors(Color[] leds) throws IOException {
@@ -594,6 +594,8 @@ public class FireflyLuciferin extends Application {
         int i = 0;
         if (leds != null && leds[0] != null) {
             Configuration config = main.getConfig();
+            // Glow Worm derives the RGBW white channel from the corrected RGB values.
+            leds = config.getWhiteBalance().apply(leds);
             float peak = config.getBrightnessLimiter();
             if (peak < 1.0f) {
                 int brightness = config.isEnableLDR() ? 255 : getFrameBrightness();

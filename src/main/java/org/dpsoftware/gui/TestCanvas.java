@@ -775,11 +775,11 @@ public class TestCanvas {
     }
 
     /**
-     * Draw before and after text on canvas
+     * Draws the test sample's RGB values before correction and its estimated LED values after correction.
      *
-     * @param conf            current config from file
-     * @param scaleRatio      aspect ratio of the current monitor
-     * @param saturationToUse use full or half saturation, this is influenced by the combo box
+     * @param conf            configuration supplying the monitor resolution for the label position
+     * @param scaleRatio      monitor scaling percentage used to convert screen pixels to canvas coordinates
+     * @param saturationToUse selected sample saturation fraction, used as the base lightness for gray
      */
     private void drawBeforeAfterText(Configuration conf, int scaleRatio, float saturationToUse) {
         int textPos = itemsPositionY + imageHeight + Constants.FIREFLY_LUCIFERIN_FONT_SIZE + Constants.BEFORE_AFTER_TEXT_MARGIN;
@@ -798,35 +798,28 @@ public class TestCanvas {
             }
             gc.setFill(new Color(hslBefore.getRed() / 255F, hslBefore.getGreen() / 255F, hslBefore.getBlue() / 255F, 1));
             gc.fillText(CommonUtility.getWord(LabelKey.TC_BEFORE_TEXT).replace("{0}", String.valueOf(hslBefore.getRed())).replace("{1}", String.valueOf(hslBefore.getGreen())).replace("{2}", String.valueOf(hslBefore.getBlue())), scaleDownResolution((conf.getScreenResX() / 2), scaleRatio), textPos);
-            var hslAfter = ImageProcessor.manageColors(hslBefore);
-            ColorRGBW colorRGBW;
-            if (hslAfter.getRGB() != hslBefore.getRGB()) {
-                colorRGBW = ColorUtilities.calculateRgbMode(hslAfter.getRed(), hslAfter.getGreen(), hslAfter.getBlue());
-                drawAfterText(conf, scaleRatio, textPos, colorRGBW);
-            } else {
-                colorRGBW = ColorUtilities.calculateRgbMode(hslBefore.getRed(), hslBefore.getGreen(), hslBefore.getBlue());
-                drawAfterText(conf, scaleRatio, textPos, colorRGBW);
-            }
+            java.awt.Color hslAfter = ImageProcessor.manageColors(hslBefore);
+            ColorRGBW colorRGBW = ColorUtilities.calculateRgbMode(hslAfter.getRed(), hslAfter.getGreen(), hslAfter.getBlue());
+            drawAfterText(conf, scaleRatio, textPos, colorRGBW);
             gc.setTextAlign(ta);
             gc.setEffect(null);
         }
     }
 
     /**
-     * Draw after text
+     * Draws the corrected LED channel values using an RGB preview that includes the white component.
      *
-     * @param conf       current config from file
-     * @param scaleRatio aspect ratio of the current monitor
-     * @param textPos    text position
-     * @param colorRGBW  int colors
+     * @param conf      configuration supplying the monitor resolution for the label position
+     * @param scaleRatio monitor scaling percentage used to convert screen pixels to canvas coordinates
+     * @param textPos   vertical canvas position of the uncorrected label, used to place the corrected label below it
+     * @param colorRGBW estimated values for the red, green, blue, and white LED channels
      */
     private void drawAfterText(Configuration conf, int scaleRatio, int textPos, ColorRGBW colorRGBW) {
-        if (colorRGBW.getRed() == 0 && colorRGBW.getGreen() == 0 && colorRGBW.getBlue() == 0 && colorRGBW.getWhite() != 0) {
-            gc.setFill(new Color(colorRGBW.getWhite() / 255F, colorRGBW.getWhite() / 255F, colorRGBW.getWhite() / 255F, 1));
-        } else {
-            gc.setFill(new Color(colorRGBW.getRed() / 255F, colorRGBW.getGreen() / 255F, colorRGBW.getBlue() / 255F, 1));
-        }
-        String afterString = (MainSingleton.getInstance().config.getColorMode() > 1) ? CommonUtility.getWord(LabelKey.TC_AFTER_TEXT_RGBW) : CommonUtility.getWord(LabelKey.TC_AFTER_TEXT);
+        int white = colorRGBW.getWhite();
+        gc.setFill(Color.rgb(Math.min(255, colorRGBW.getRed() + white), Math.min(255, colorRGBW.getGreen() + white),
+                Math.min(255, colorRGBW.getBlue() + white)));
+        int mode = MainSingleton.getInstance().config.getColorMode();
+        String afterString = CommonUtility.getWord(mode >= 2 && mode <= 4 ? LabelKey.TC_AFTER_TEXT_RGBW : LabelKey.TC_AFTER_TEXT);
         afterString = afterString.replace("{0}", String.valueOf(colorRGBW.getRed()));
         afterString = afterString.replace("{1}", String.valueOf(colorRGBW.getGreen()));
         afterString = afterString.replace("{2}", String.valueOf(colorRGBW.getBlue()));
