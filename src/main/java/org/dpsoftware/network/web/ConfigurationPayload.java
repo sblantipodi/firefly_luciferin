@@ -65,18 +65,21 @@ final class ConfigurationPayload {
     }
 
     /**
-     * Applies editable fields to a copy and regenerates the LED matrix when needed.
+     * Applies web settings and partial color calibration edits to a copy of the saved profile.
+     * Regenerates the LED matrix when the layout changes.
      *
-     * @param payload     the JSON payload with the editable configuration fields
+     * @param payload     JSON object containing the settings and optional color correction edits to apply
      * @param savedConfig the saved configuration to apply the payload to
      * @return the updated configuration
      * @throws IOException when the JSON payload or configuration cannot be parsed
+     * @throws IllegalArgumentException if a setting or color correction edit is invalid
      */
     static Configuration apply(JsonNode payload, Configuration savedConfig) throws IOException {
         validateFields(payload);
         ObjectNode configTree = CommonUtility.JSON_MAPPER.valueToTree(savedConfig);
         for (Map.Entry<String, JsonNode> entry : payload.properties()) {
-            if (!EXCLUDED_FIELDS.contains(entry.getKey()) && !entry.getKey().equals("captureDeviceName")
+            if (!EXCLUDED_FIELDS.contains(entry.getKey()) && !entry.getKey().equals(WebFieldNames.COLOR_CORRECTION)
+                    && !entry.getKey().equals("captureDeviceName")
                     && !entry.getKey().equals("satellites")
                     && !entry.getValue().isNull()) {
                 configTree.set(entry.getKey(), entry.getValue());
@@ -110,6 +113,7 @@ final class ConfigurationPayload {
             configTree.put(WebFieldNames.DEFAULT_LED_MATRIX, Enums.AspectRatio.FULLSCREEN.getBaseI18n());
         }
         Configuration updatedConfig = CommonUtility.JSON_MAPPER.treeToValue(configTree, Configuration.class);
+        ColorCorrectionPayload.apply(updatedConfig, payload.get(WebFieldNames.COLOR_CORRECTION));
         String deviceName = payload.path("captureDeviceName").asText(updatedConfig.getCaptureDeviceFriendlyName());
         if (deviceName != null && !deviceName.isBlank()
                 && (payload.has("captureDeviceName") || payload.has(WebFieldNames.SCREEN_RES_X)
@@ -161,9 +165,10 @@ final class ConfigurationPayload {
     }
 
     /**
-     * Rejects invalid numeric LED and screen values, grouping, and percentages.
+     * Validates the web settings that require explicit bounds, including percentages and color temperature.
      *
      * @param payload the incoming web configuration values
+     * @throws IllegalArgumentException if a value falls outside its supported options or bounds
      */
     private static void validateFields(JsonNode payload) {
         JsonNode logLevel = payload.get(WebFieldNames.RUNTIME_LOG_LEVEL);
@@ -215,7 +220,7 @@ final class ConfigurationPayload {
         }
         JsonNode whiteTemperature = payload.get(WebFieldNames.WHITE_TEMPERATURE);
         if (whiteTemperature != null && (!whiteTemperature.isNumber()
-                || whiteTemperature.asDouble() < 2000 || whiteTemperature.asDouble() > 11000)) {
+                || !ColorCorrectionOptions.TEMPERATURE.contains(whiteTemperature.asDouble()))) {
             throw new IllegalArgumentException("whiteTemperature must be between 2000 and 11000 K");
         }
         JsonNode audioGain = payload.get("audioLoopbackGain");
@@ -297,14 +302,15 @@ final class ConfigurationPayload {
     }
 
     /**
-     * Serializes the configuration without fields excluded from the web interface.
+     * Serializes the editable profile settings and converts color calibration into web slider units.
      *
      * @param config the configuration to serialize
-     * @return the JSON node with the excluded fields removed
+     * @return JSON settings with the fields permitted in the web interface
      */
     static ObjectNode toWebConfig(Configuration config) {
         ObjectNode configNode = CommonUtility.JSON_MAPPER.valueToTree(config);
         EXCLUDED_FIELDS.forEach(configNode::remove);
+        configNode.set(WebFieldNames.COLOR_CORRECTION, ColorCorrectionPayload.values(config));
         return configNode;
     }
 }

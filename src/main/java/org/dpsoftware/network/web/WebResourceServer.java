@@ -47,7 +47,7 @@ public class WebResourceServer {
     private static final String WEBRTC_PREVIEW_JS_RESOURCE = "webrtc-preview.js";
     private static final Set<String> SETTINGS_MODULES = Set.of(
             "set-config-app.js", "set-config-api.js", "set-config-state.js", "set-config-schema.js",
-            "set-config-profiles.js", "set-config-preview.js", "set-config-status.js");
+            "set-config-profiles.js", "set-config-preview.js", "set-config-status.js", "set-config-color-correction.js");
     // Marker replaced at serve time with the Java-side default config server port.
     private static final String PORT_PLACEHOLDER = "__CONFIG_SERVER_DEFAULT_PORT__";
 

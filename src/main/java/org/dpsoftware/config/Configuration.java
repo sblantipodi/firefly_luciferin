@@ -33,6 +33,7 @@ import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.gui.GuiSingleton;
+import org.dpsoftware.gui.controllers.options.ColorCorrectionOptions;
 import org.dpsoftware.gui.controllers.options.SatellitesOptions;
 import org.dpsoftware.gui.elements.Satellite;
 import org.dpsoftware.managers.DisplayManager;
@@ -174,7 +175,8 @@ public class Configuration implements Cloneable {
     private boolean wirelessStream = false;
     private String algo = Enums.Algo.AVG_COLOR.getBaseI18n();
     // Color correction, Hue-Saturation (using HSV 360° wheel)
-    private Map<Enums.ColorEnum, HSLColor> hueMap;
+    @JsonSetter(nulls = Nulls.SKIP)
+    private volatile Map<Enums.ColorEnum, HSLColor> hueMap = ColorCorrectionOptions.neutralHueMap();
     // DBUS ScreenCast Restore Token (XDG Portal)
     private String screenCastRestoreToken;
     // SIMD AVX Instructions

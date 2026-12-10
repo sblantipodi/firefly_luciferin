@@ -291,7 +291,7 @@ public class SettingsController {
     }
 
     /**
-     * Saves the settings and active white-balance gains to the selected configuration file.
+     * Saves the settings, active HSL adjustments, and white-balance gains to the selected configuration file.
      *
      * @param e           input event that triggered the save
      * @param profileName explicit profile file name, or {@code null} to use the active profile's configuration file
@@ -307,7 +307,7 @@ public class SettingsController {
             Configuration config;
             if (MainSingleton.getInstance().config != null) {
                 config = new StorageManager().readProfileInUseConfig();
-                config.setHueMap(hueMap);
+                config.setHueMap(Objects.requireNonNullElse(MainSingleton.getInstance().config.getHueMap(), hueMap));
                 config.setRuntimeLogLevel(MainSingleton.getInstance().config.getRuntimeLogLevel());
                 config.setWhiteBalance(MainSingleton.getInstance().config.getWhiteBalance());
                 // Carry the in-memory LED matrices (incl. tile positions moved in the GUI)

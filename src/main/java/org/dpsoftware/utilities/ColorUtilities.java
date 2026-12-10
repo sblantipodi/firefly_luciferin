@@ -378,6 +378,18 @@ public class ColorUtilities {
     }
 
     /**
+     * Converts the estimated LED drive values to a color that can be shown on an RGB display.
+     *
+     * @param color estimated RGB and white LED channel values
+     * @return displayed RGB color including the contribution from the white LED
+     */
+    public static Color rgbPreview(ColorRGBW color) {
+        int white = color.getWhite();
+        return new Color(Math.min(255, color.getRed() + white), Math.min(255, color.getGreen() + white),
+                Math.min(255, color.getBlue() + white));
+    }
+
+    /**
      * Apply white balance from color temperature in Kelvin
      * (<a href="https://tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html">Converting temperature (Kelvin) to RGB</a>)
      *

@@ -412,7 +412,7 @@ public record FieldOptions(List<Option> options, String type) {
         titles.put("profiles", CommonUtility.getWord("fxml.misctab.profiles"));
         titles.put(WebFieldNames.SECTION_DEVICES, CommonUtility.getWord("fxml.setting.devices"));
         titles.put(WebFieldNames.SECTION_DISPLAY, CommonUtility.getWord("fxml.ledsconfigtab.display"));
-        titles.put(WebFieldNames.SECTION_COLOR_CORR, CommonUtility.getWord("fxml.misctab.colorcorrection"));
+        titles.put(WebFieldNames.SECTION_COLOR_CORR, CommonUtility.getWord("web.colorCorrection.title"));
         titles.put(WebFieldNames.SECTION_EYE_CARE, CommonUtility.getWord("fxml.misctab.eyecare"));
         titles.put("advancedEyeCare", CommonUtility.getWord("fxml.eyecare.title"));
         titles.put(WebFieldNames.SECTION_GAMMA, CommonUtility.getWord("fxml.gamma.title"));

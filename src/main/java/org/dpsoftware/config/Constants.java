@@ -485,15 +485,6 @@ public class Constants {
     public static final String CSS_LIGHT = "LIGHT";
     public static final String BASE_CSS = "css/base-theme.css";
     public static final String CSS_STYLE_RED_BUTTON = "redButton";
-    public static final String CSS_STYLE_MASTER_HUE = "masterHueTestImage";
-    public static final String CSS_STYLE_GREY_HUE_VERTICAL = "greyHueBar";
-    public static final String CSS_STYLE_RED_HUE_VERTICAL = "redHueTestImageVertical";
-    public static final String CSS_STYLE_YELLOW_HUE_VERTICAL = "yellowHueTestImageVertical";
-    public static final String CSS_STYLE_GREEN_HUE_VERTICAL = "greenHueTestImageVertical";
-    public static final String CSS_STYLE_CYAN_HUE_VERTICAL = "cyanHueTestImageVertical";
-    public static final String CSS_STYLE_BLUE_HUE_VERTICAL = "blueHueTestImageVertical";
-    public static final String CSS_STYLE_MAGENTA_HUE_VERTICAL = "magentaHueTestImageVertical";
-    public static final String CSS_STYLE_SLIDER = "slider";
     public static final String CSS_STYLE_UNDERLINE = "underline";
     public static final String CSS_STYLE_REDTEXT = "redText";
     public static final String CSS_STYLE_YELLOWTEXT = "yellowText";

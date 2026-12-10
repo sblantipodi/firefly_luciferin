@@ -295,12 +295,10 @@ public class ImageProcessor {
     }
 
     /**
-     * Hue/Saturation/Lightness management operating on floats.
-     * Applies per-channel HSL corrections and neighboring color interpolation,
-     * returning a ColorFloat to avoid intermediate quantization.
+     * Applies HSL corrections and interpolates neighboring sectors before wrapping the hue on the color wheel.
      *
-     * @param color the color to adjust (components in 0..255 float range)
-     * @return corrected color as ColorFloat
+     * @param color RGB color with floating-point components on the 0 to 255 scale
+     * @return corrected RGB color without intermediate integer quantization
      */
     static ColorFloat manageColorsFloat(ColorFloat color) {
         float[] hsl = ColorUtilities.RGBtoHSLFloat(color.r(), color.g(), color.b());
@@ -341,12 +339,8 @@ public class ImageProcessor {
             log.error("HSV color out of range, this may cause flickering.");
         }
         if (hslCorrectedColor.getSaturation() != null || hslCorrectedColor.getLightness() != null || hslCorrectedColor.getHue() != 0) {
-            float hueToUse = hslColor.getHue() + hslCorrectedColor.getHue();
-            if (hueToUse < 0.0F) {
-                hueToUse = 1.0F + hueToUse;
-            }
             float[] result = ColorUtilities.HSLtoRGBFloat(
-                    hueToUse,
+                    correctedHue(hslColor, hslCorrectedColor),
                     hslCorrectedColor.getSaturation() != null ? hslCorrectedColor.getSaturation() : hslColor.getSaturation(),
                     hslCorrectedColor.getLightness() != null ? hslCorrectedColor.getLightness() : hslColor.getLightness()
             );
@@ -727,10 +721,10 @@ public class ImageProcessor {
     }
 
     /**
-     * Hue Saturation and Lightness management
+     * Applies the current HSL correction to a preview color, including hue wrapping across red.
      *
-     * @param color color to manage
-     * @return RGB integer, needs bit shifting
+     * @param color original RGB sample with components on the 0 to 255 scale
+     * @return corrected RGB color with 8-bit components
      */
     @SuppressWarnings("all")
     public static Color manageColors(Color color) {
@@ -776,14 +770,23 @@ public class ImageProcessor {
             log.error("HSV color out of range, this may cause flickering.");
         }
         if (hslCorrectedColor.getSaturation() != null || hslCorrectedColor.getLightness() != null || hslCorrectedColor.getHue() != 0) {
-            float hueToUse = hslColor.getHue() + hslCorrectedColor.getHue();
-            if (hueToUse < 0.0F) {
-                hueToUse = 1.0F + hueToUse; // hueToUse is a negative value, I add it to subtract to hueToUse
-            }
-            return ColorUtilities.HSLtoRGB(hueToUse, hslCorrectedColor.getSaturation() != null ? hslCorrectedColor.getSaturation() : hslColor.getSaturation(),
+            return ColorUtilities.HSLtoRGB(correctedHue(hslColor, hslCorrectedColor),
+                    hslCorrectedColor.getSaturation() != null ? hslCorrectedColor.getSaturation() : hslColor.getSaturation(),
                     hslCorrectedColor.getLightness() != null ? hslCorrectedColor.getLightness() : hslColor.getLightness());
         }
         return color;
+    }
+
+    /**
+     * Applies the hue shift and wraps across red in either direction.
+     *
+     * @param color      original HSL color with hue expressed as a fraction of a turn
+     * @param correction HSL adjustment with the hue shift expressed as a fraction of a turn
+     * @return shifted hue in the range [0, 1)
+     */
+    private static float correctedHue(HSLColor color, HSLColor correction) {
+        float hue = color.getHue() + correction.getHue();
+        return hue - (float) Math.floor(hue);
     }
 
     /**

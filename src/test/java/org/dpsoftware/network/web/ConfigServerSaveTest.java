@@ -26,6 +26,8 @@ import com.sun.net.httpserver.HttpExchange;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.config.Configuration;
+import org.dpsoftware.config.Enums;
+import org.dpsoftware.config.WhiteBalance;
 import org.dpsoftware.managers.PipelineManager;
 import org.dpsoftware.managers.StorageManager;
 import org.dpsoftware.utilities.CommonUtility;
@@ -62,6 +64,7 @@ class ConfigServerSaveTest {
     @CsvSource({
             "'{}', false, true, 200, false",
             "'{\"brightness\": 50, \"toggleLed\": false}', false, true, 200, false",
+            "'{\"colorCorrection\": {\"RED.hue\": 12, \"green\": 92}}', false, true, 200, false",
             "'{\"ledStartOffset\": 1}', false, true, 200, false",
             "'{\"ledStartOffset\": 1}', false, false, 200, false",
             "'{\"language\": \"it\"}', false, true, 409, false",
@@ -124,9 +127,66 @@ class ConfigServerSaveTest {
                     assertEquals(127, main.config.getBrightness());
                     assertFalse(main.config.isToggleLed());
                 }
+                if (payload.contains(WebFieldNames.COLOR_CORRECTION)) {
+                    var values = config.path(WebFieldNames.COLOR_CORRECTION);
+                    assertEquals(12, values.path("RED.hue").asInt());
+                    assertEquals(92, values.path("green").asInt());
+                    assertEquals(12.0f, main.config.getHueMap().get(Enums.ColorEnum.RED).getHue());
+                    assertEquals(new WhiteBalance(100, 92, 100), main.config.getWhiteBalance());
+                }
             } else {
                 assertSame(running, main.config);
             }
+        }
+    }
+
+    /**
+     * Checks that live preview accepts a full hue turn and applies white balance before RGBW extraction.
+     *
+     * @param hue            reference hue angle selected in the web interface
+     * @param redHue         adjustment applied to the red sector
+     * @param beforeRed      expected red reference component
+     * @param beforeGreen    expected green reference component
+     * @param white          expected white LED component
+     * @param displayedGreen expected green preview component including the white LED
+     * @throws Exception if the handler or its response cannot be read
+     */
+    @ParameterizedTest
+    @CsvSource({"0, 0, 255, 0, 59, 59", "120, 0, 0, 255, 64, 176",
+            "350, 20, 255, 0, 64, 78", "360, 0, 255, 0, 59, 59"})
+    void previewsLiveCalibrationWithoutWritingTheProfile(int hue, int redHue, int beforeRed, int beforeGreen,
+                                                         int white, int displayedGreen) throws Exception {
+        MainSingleton main = new MainSingleton();
+        main.config = new Configuration();
+        main.config.setColorMode(2);
+        main.config.setBrightness(255);
+        try (var singleton = mockStatic(MainSingleton.class);
+             var storage = mockConstruction(StorageManager.class)) {
+            singleton.when(MainSingleton::getInstance).thenReturn(main);
+            var exchange = mock(HttpExchange.class);
+            var response = new ByteArrayOutputStream();
+            String payload = """
+                    {"comboName":"colorCorrection","value":{"hue":%d,"edits":
+                      {"green":92,"RED.hue":%d,"RED.saturation":-0.5,"GREEN.saturation":-0.5}}}
+                    """.formatted(hue, redHue);
+            when(exchange.getRequestBody()).thenReturn(new ByteArrayInputStream(payload.getBytes(StandardCharsets.UTF_8)));
+            when(exchange.getResponseHeaders()).thenReturn(new Headers());
+            when(exchange.getResponseBody()).thenReturn(response);
+            var server = new ConfigServer();
+            var handler = ConfigServer.class.getDeclaredMethod("handleComboChange", HttpExchange.class);
+            handler.setAccessible(true);
+
+            handler.invoke(server, exchange);
+
+            verify(exchange).sendResponseHeaders(eq(200), anyLong());
+            verifyNoInteractions(storage.constructed().getFirst());
+            var preview = CommonUtility.JSON_MAPPER.readTree(response.toByteArray());
+            assertEquals(beforeRed, preview.path("before").path(0).asInt());
+            assertEquals(beforeGreen, preview.path("before").path(1).asInt());
+            assertEquals(white, preview.path("after").path(3).asInt());
+            assertEquals(displayedGreen, preview.path("display").path(1).asInt());
+            assertTrue(preview.path("rgbw").asBoolean());
+            assertEquals(new WhiteBalance(100, 92, 100), main.config.getWhiteBalance());
         }
     }
 }
