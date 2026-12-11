@@ -65,7 +65,7 @@ public class UdpClient {
         // Each datagram carries its destination, so the OS can select the source for that route.
         socket = new DatagramSocket();
         log.info("UDP stream socket using OS-selected interface for targetIp={}", address.getHostAddress());
-        socket.setSendBufferSize(Constants.UDP_MAX_BUFFER_SIZE);
+        socket.setSendBufferSize(Constants.UDP_SEND_BUFFER_SIZE);
         setTrafficClass();
     }
 
@@ -157,29 +157,49 @@ public class UdpClient {
         log.trace(formatted);
     }
 
+    // Only RGB is transmitted. Opaque ARGB keeps each signed decimal color
+    // within nine characters, even for inputs with an alpha channel.
+    private static int wireRgb(Color color) {
+        return color.getRGB() | 0xFF000000;
+    }
+
     /**
      * Organize led data and send it via UDP stream
      *
      * @param leds array containing color information
      */
     public void manageStream(Color[] leds) {
+        if (leds.length == 0) return;
         // Advance frame sequence counter (wraps 0-255)
         frameNum = (frameNum + 1) & 0xFF;
         // Create new RLE leaders (grouping + RLE entries are computed once inside builtRleLeaders)
         NetworkSingleton.RleLeadersResult rleLeadersResult = NetworkSingleton.builtRleLeaders(leds);
         LinkedHashMap<Integer, LEDCoordinate> ledMatrixWithLeaders = rleLeadersResult.ledMatrix();
-        // Build compressed LED array (only leaders)
-        List<Color> leaderColors = new ArrayList<>();
-        int ledIndex = 0;
-        for (LEDCoordinate coord : ledMatrixWithLeaders.values()) {
-            if (!coord.isGroupedLed()) {
-                leaderColors.add(leds[ledIndex]);
+        List<int[]> entries = rleLeadersResult.rleEntries();
+        String rleMap = buildRleGroupMap(leds.length, entries);
+        int expectedColors = 0;
+        for (int[] entry : entries) expectedColors += entry[0];
+        List<Color> leaderColors = new ArrayList<>(expectedColors);
+        // Static grouping may describe the primary strip while sending to a satellite.
+        if (ledMatrixWithLeaders != null && ledMatrixWithLeaders.size() == leds.length) {
+            int ledIndex = 0;
+            for (LEDCoordinate coord : ledMatrixWithLeaders.values()) {
+                if (!coord.isGroupedLed()) leaderColors.add(leds[ledIndex]);
+                ledIndex++;
             }
-            ledIndex++;
         }
-        Color[] compressedLeds = leaderColors.toArray(new Color[0]);
-        // Reuse the RLE entries already computed by builtRleLeaders, do not recompute the grouping here
-        String rleMap = buildRleGroupMap(ledMatrixWithLeaders.size(), rleLeadersResult.rleEntries());
+        // Splitting a static group larger than 255 can require more colors than
+        // there are leaders. A separate map must also fit, including ",255".
+        Color[] compressedLeds;
+        if (leaderColors.isEmpty() || leaderColors.size() != expectedColors
+                || entries.size() > Constants.UDP_MAX_RLE_ENTRIES || rleMap.length() + 4 > Constants.UDP_MAX_BUFFER_SIZE) {
+            var uncompressed = NetworkSingleton.allLeaders(leds.length);
+            ledMatrixWithLeaders = uncompressed.ledMatrix();
+            rleMap = buildRleGroupMap(leds.length, uncompressed.rleEntries());
+            compressedLeds = leds;
+        } else {
+            compressedLeds = leaderColors.toArray(new Color[0]);
+        }
         printRleMapForDebug(rleMap, ledMatrixWithLeaders, leds.length);
         String[] rleparts = rleMap.split(",", 4);
         String rleInline = rleparts[2] + "," + rleparts[3]; // "numEntries,c1xs1,..."
@@ -188,7 +208,7 @@ public class UdpClient {
         // How big is first chunk with and inline RLE map?
         Color[] firstChunk = Arrays.copyOfRange(compressedLeds, 0, Math.min(Constants.UDP_CHUNK_SIZE, compressedLeds.length));
         int colorsLen = 0;
-        for (Color c : firstChunk) colorsLen += String.valueOf(c.getRGB()).length() + 1;
+        for (Color c : firstChunk) colorsLen += String.valueOf(wireRgb(c)).length() + 1;
         int headerLen = 40; // header length estimation with a 40 bytes
         int inlineChunk0Size = headerLen + rleInline.length() + colorsLen;
         boolean rleInlineFits = inlineChunk0Size <= Constants.SAFE_PACKET_SIZE;
@@ -215,7 +235,7 @@ public class UdpClient {
             int nextChunk = chunkSizeInteger + Constants.UDP_CHUNK_SIZE;
             Color[] ledChunk = Arrays.copyOfRange(compressedLeds, chunkSizeInteger, Math.min(nextChunk, compressedLeds.length));
             for (int i = 0; i < ledChunk.length; i++) {
-                sb.append(ledChunk[i].getRGB());
+                sb.append(wireRgb(ledChunk[i]));
                 if (i < ledChunk.length - 1) sb.append(",");
             }
             sendUdpStream(sb.toString());

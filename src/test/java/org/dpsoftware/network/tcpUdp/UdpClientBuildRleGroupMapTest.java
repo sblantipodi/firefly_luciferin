@@ -21,18 +21,20 @@
 */
 package org.dpsoftware.network.tcpUdp;
 
+import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Configuration;
+import org.dpsoftware.config.Constants;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
+import java.awt.*;
 import java.net.SocketException;
 import java.net.UnknownHostException;
-import java.util.ArrayList;
-import java.util.Collections;
+import java.util.*;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -44,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class UdpClientBuildRleGroupMapTest {
 
     private UdpClient client;
+    private final List<String> packets = new ArrayList<>();
     private MockedStatic<MainSingleton> mockedMainSingleton;
 
     @BeforeEach
@@ -52,10 +55,17 @@ class UdpClientBuildRleGroupMapTest {
         MainSingleton fakeInstance = new MainSingleton();
         fakeInstance.config = new Configuration();
         fakeInstance.config.setUdpTrafficClass(0);
+        fakeInstance.config.setWirelessStream(true);
+        fakeInstance.config.setUseLosslessCompression(true);
         mockedMainSingleton = Mockito.mockStatic(MainSingleton.class);
         mockedMainSingleton.when(MainSingleton::getInstance).thenReturn(fakeInstance);
 
-        client = new UdpClient("127.0.0.1");
+        client = new UdpClient("127.0.0.1") {
+            @Override
+            public void sendUdpStream(String msg) {
+                packets.add(msg);
+            }
+        };
     }
 
     @AfterEach
@@ -66,6 +76,101 @@ class UdpClientBuildRleGroupMapTest {
         if (mockedMainSingleton != null) {
             mockedMainSingleton.close();
         }
+    }
+
+    @Test
+    void keepsExactly250RunsAndFallsBackForLargerMaps() {
+        // Alternating runs of one and two LEDs generate two map entries per triplet.
+        Color[] leds = new Color[378];
+        for (int i = 0; i < leds.length; i++) {
+            leds[i] = new Color(i / 3 * 2 + Math.min(i % 3, 1));
+        }
+        client.manageStream(Arrays.copyOf(leds, 375));
+        assertTrue(packets.getFirst().startsWith("DPsoftwareGRP,375,250,"));
+        packets.clear();
+        client.manageStream(leds);
+        assertEquals("DPsoftwareGRP,378,2,255x1,123x1,2", packets.getFirst());
+        assertUncompressed(leds);
+    }
+
+    @Test
+    void fallsBackWhenTheMapFitsTheEntryLimitButExceedsOneDatagram() {
+        // 250 entries alternating "1x100" and "1x101" need over 1,500 bytes.
+        Color[] leds = new Color[125 * 201];
+        for (int i = 0; i < 125; i++) {
+            Arrays.fill(leds, i * 201, i * 201 + 100, Color.BLACK);
+            Arrays.fill(leds, i * 201 + 100, (i + 1) * 201, Color.BLUE);
+        }
+        client.manageStream(leds);
+        assertUncompressed(leds);
+    }
+
+    @Test
+    void sendsCompleteChunksForLongStrips() {
+        for (int count : new int[]{300, 600, 1000}) {
+            packets.clear();
+            Color[] leds = new Color[count];
+            for (int i = 0; i < count; i++) leds[i] = new Color(i);
+            client.manageStream(leds);
+            assertUncompressed(leds);
+        }
+    }
+
+    @Test
+    void validatesStaticGroupsAgainstTheActualStrip() {
+        Configuration config = MainSingleton.getInstance().config;
+        config.setUseLosslessCompression(false);
+        config.setDefaultLedMatrix("test");
+        LinkedHashMap<Integer, LEDCoordinate> matrix = new LinkedHashMap<>();
+        config.setLedMatrix(Map.of("test", matrix));
+        Color[] leds = new Color[300];
+        Arrays.fill(leds, Color.BLACK);
+        for (int i = 0; i < leds.length; i++) {
+            LEDCoordinate coord = new LEDCoordinate();
+            coord.setGroupedLed(i % 3 != 0);
+            matrix.put(i + 1, coord);
+        }
+        client.manageStream(leds);
+        assertEquals(1, packets.size());
+        assertTrue(packets.getFirst().contains(",1,100x3,"));
+        packets.clear();
+        client.manageStream(Arrays.copyOf(leds, 150));
+        assertUncompressed(Arrays.copyOf(leds, 150));
+        packets.clear();
+        matrix.forEach((index, coord) -> coord.setGroupedLed(index > 1));
+        client.manageStream(leds);
+        assertUncompressed(leds);
+    }
+
+    @Test
+    void ignoresAlphaWhenSizingAndSendingColors() {
+        Color[] leds = new Color[300];
+        for (int i = 0; i < leds.length; i++) leds[i] = new Color(0x80000000 | i, true);
+        client.manageStream(leds);
+        assertUncompressed(leds);
+    }
+
+    private void assertUncompressed(Color[] leds) {
+        int chunks = Math.ceilDiv(leds.length, Constants.UDP_CHUNK_SIZE);
+        assertEquals(chunks + 1, packets.size());
+        String map = packets.getFirst();
+        String frame = map.substring(map.lastIndexOf(',') + 1);
+        int index = 0;
+        for (int chunk = 0; chunk < chunks; chunk++) {
+            String[] fields = packets.get(chunk + 1).split(",");
+            assertEquals("DPsoftware", fields[0]);
+            assertEquals(String.valueOf(leds.length), fields[1]);
+            assertEquals(String.valueOf(chunks), fields[3]);
+            assertEquals(String.valueOf(chunk), fields[4]);
+            assertEquals(frame, fields[5]);
+            assertEquals("0", fields[6]);
+            assertEquals(Math.min(Constants.UDP_CHUNK_SIZE, leds.length - index), fields.length - 7);
+            for (int i = 7; i < fields.length; i++) {
+                assertEquals(leds[index++].getRGB() | 0xFF000000, Integer.parseInt(fields[i]));
+            }
+        }
+        assertEquals(leds.length, index);
+        assertTrue(packets.stream().allMatch(p -> p.length() <= Constants.UDP_MAX_BUFFER_SIZE));
     }
 
     @Test

@@ -349,16 +349,23 @@ public class NetworkSingleton {
         int leadersTot = totalLeadersCounted * (wirelessStream ? 9 : 3);
         int rleEntriesTot = rleEntries.size() * (wirelessStream ? 4 : 2); // rle map is a string when using UDP
         if ((leadersTot + rleEntriesTot) > ledTot) {
-            LinkedHashMap<Integer, LEDCoordinate> allLeadersMatrix = new LinkedHashMap<>();
-            for (int i = 0; i < leds.length; i++) {
-                LEDCoordinate coord = new LEDCoordinate();
-                coord.setGroupedLed(false);
-                allLeadersMatrix.put(i + 1, coord);
-            }
-            return new RleLeadersResult(allLeadersMatrix, buildAllLeadersRleEntries(leds.length));
+            return allLeaders(leds.length);
         }
         // Return the duplicated and modified map together with its already-computed RLE entries
         return new RleLeadersResult(clonedMatrix, rleEntries);
+    }
+
+    /**
+     * Encode each LED separately when grouping is inefficient or exceeds the receiver's map limits.
+     */
+    public static RleLeadersResult allLeaders(int ledCount) {
+        LinkedHashMap<Integer, LEDCoordinate> matrix = new LinkedHashMap<>();
+        for (int i = 1; i <= ledCount; i++) {
+            LEDCoordinate coord = new LEDCoordinate();
+            coord.setGroupedLed(false);
+            matrix.put(i, coord);
+        }
+        return new RleLeadersResult(matrix, buildAllLeadersRleEntries(ledCount));
     }
 
     /**

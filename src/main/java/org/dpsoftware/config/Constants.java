@@ -451,6 +451,9 @@ public class Constants {
     public static final int UDP_CHUNK_SIZE = 140; // this value must match with the one in Glow Worm Luciferin firmware
     public static final int SAFE_PACKET_SIZE = UDP_CHUNK_SIZE * 10;
     public static final int UDP_MAX_BUFFER_SIZE = SAFE_PACKET_SIZE + 50; // this value must match with the one in Glow Worm Luciferin firmware, less one
+    public static final int UDP_MAX_RLE_ENTRIES = 250; // RLE_GRP_MAP_SIZE in Glow Worm
+    // Leave room for a separate map and seven back-to-back color chunks (up to 980 LEDs).
+    public static final int UDP_SEND_BUFFER_SIZE = 8 * UDP_MAX_BUFFER_SIZE;
     public static final int UDP_MICROCONTROLLER_REST_TIME = 0;
     // Audio
     public static final String WASAPI = "WASAPI";
