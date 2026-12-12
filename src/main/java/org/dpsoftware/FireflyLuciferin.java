@@ -565,6 +565,7 @@ public class FireflyLuciferin extends Application {
 
     /**
      * Applies white balance and the peak brightness limit before sending an LED frame to the microcontroller.
+     * A USB frame counts toward the consumer FPS after a successful serial write.
      *
      * @param leds source LED colors before strip orientation and output correction
      * @throws IOException if the serial frame cannot be written
@@ -619,8 +620,8 @@ public class FireflyLuciferin extends Application {
                         sendChunck(i, leds, 4);
                     }
                 }
-            } else {
-                serialManager.sendColorsViaUSB(leds);
+            } else if (!serialManager.sendColorsViaUSB(leds)) {
+                return;
             }
         }
         main.FPS_CONSUMER_COUNTER++;

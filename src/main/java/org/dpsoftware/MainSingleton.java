@@ -37,6 +37,7 @@ import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ResourceBundle;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Main singleton used to share common data
@@ -84,7 +85,10 @@ public class MainSingleton {
     public Color colorInUse;
     public int gpio = 255; // 255 means not set, firmware discards this value
     public int colorOrder = 0; // 1 means GRB, 2 RGB, 3 BGR
-    public int ldrAction = 0; // 1 no action, 2 calibrate, 3 reset, 4 save
+    /**
+     * Pending serial LDR action. Values are 1 for no action, 2 for calibrate, 3 for reset, and 4 for save.
+     */
+    public final AtomicInteger ldrAction = new AtomicInteger(1);
     public int fireflyEffect = 0;
     public int relayPin = -1;
     public Boolean relayInv = true;

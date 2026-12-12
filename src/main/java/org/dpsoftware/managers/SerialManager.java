@@ -52,6 +52,7 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /**
  * Serial port utility
@@ -68,33 +69,55 @@ public class SerialManager {
     private static long connectionRequest;
     private static volatile BaudRateAdjustment baudRateAdjustment;
     /**
-     * -- GETTER --
-     * Return the localized message while the port is trying alternative baud rates.
-     *
-     * @return current scan message, or {@code null} when no scan is in progress
+     * Localized message shown during an alternative baud rate scan, or {@code null} while idle.
      */
     @Getter
     private static volatile String baudRateScanNotice;
+    // All manager instances share the current port. Its output lock protects the pacing state.
+    private static volatile SerialFramePacer framePacer = new SerialFramePacer();
+    /**
+     * Port confirmed by the firmware as a physical UART. Native USB ignores the nominal baud rate.
+     */
+    private static volatile SerialPort uartPort;
+    private final LongSupplier frameClock;
     private boolean alertSent;
 
     /**
-     * Initialize Serial communication
+     * Uses the monotonic system clock to pace USB video frames.
      */
-    public void initSerial() {
-        initSerial("", "");
+    public SerialManager() {
+        this(System::nanoTime);
     }
 
     /**
-     * Append device settings and a checksum to the serial payload.
+     * Creates a manager with a controllable clock for serial frame scheduling.
+     *
+     * @param frameClock monotonic time in nanoseconds, sampled under the serial output lock
+     */
+    SerialManager(LongSupplier frameClock) {
+        this.frameClock = frameClock;
+    }
+
+    /**
+     * Lets the first frame after a stop or reconnect go through immediately.
+     * Replacing the schedule keeps a write still in progress from restoring an old deadline.
+     */
+    public static void resetSerialPacing() {
+        framePacer = new SerialFramePacer();
+    }
+
+    /**
+     * Writes the legacy {@code DPsoft} prefix, device settings, and settings checksum.
+     * The checksum covers the settings bytes. The RLE map and RGB payload follow separately.
      *
      * @param ledsArray serial frame buffer
-     * @param j current write position
+     * @param j index of the last byte already written, or {@code -1} for an empty buffer
      * @param baudRateToSend firmware baud rate code, or zero to keep the current rate
+     * @param ldrAction pending LDR action included with this frame
+     * @param totalLeds number of physical LEDs in the encoded frame
      * @return position of the last byte written
      */
-    private static int computeChecksumAndData(byte[] ledsArray, int j, int baudRateToSend) {
-        // Checksunm params
-        int totalLeds = MainSingleton.getInstance().ledNumber; // Real numbers of LEDs
+    private static int computeChecksumAndData(byte[] ledsArray, int j, int baudRateToSend, int ldrAction, int totalLeds) {
         // Byte is limited to 255, use byte splitting via byte shifting
         int ledsCountHi = (totalLeds >> 8) & 0xFF;             // Byte high
         int ledsCountLo = totalLeds & 0xFF;                    // Byte low
@@ -106,7 +129,7 @@ public class SerialManager {
         int ldrTurnOff = (MainSingleton.getInstance().config.isLdrTurnOff() ? 1 : 2) & 0xff;
         int ldrInterval = (MainSingleton.getInstance().config.getLdrInterval()) & 0xff;
         int ldrMin = (MainSingleton.getInstance().config.getLdrMin()) & 0xff;
-        int ldrActionToUse = (MainSingleton.getInstance().ldrAction) & 0xff;
+        int ldrActionToUse = ldrAction & 0xff;
         int colorModeToSend = (MainSingleton.getInstance().config.getColorMode()) & 0xff;
         int colorOrderToSend = (MainSingleton.getInstance().colorOrder) & 0xff;
         int relayPinToSend = (MainSingleton.getInstance().relayPin >= 0 ? MainSingleton.getInstance().relayPin + 10 : 0) & 0xff;
@@ -144,8 +167,108 @@ public class SerialManager {
                 ^ enableLdr ^ ldrTurnOff ^ ldrInterval ^ ldrMin ^ ldrActionToUse ^ colorModeToSend ^ colorOrderToSend
                 ^ relayPinToSend ^ relayInvToSend ^ sbPinToSend ^ ldrPinToSend ^ gpioClockToSend ^ 0x55));
 
-        MainSingleton.getInstance().ldrAction = 1;
         return j;
+    }
+
+    /**
+     * Updates the RLE debug log and overlay when compression diagnostics are enabled
+     * and the encoded map has changed.
+     *
+     * @param rleEntries           encoded pairs of run count and group size
+     * @param ledMatrixWithLeaders LED matrix with leader and follower flags
+     * @param length               total number of LEDs in the strip
+     */
+    private static void printRleMaps(List<int[]> rleEntries, LinkedHashMap<Integer, LEDCoordinate> ledMatrixWithLeaders, int length) {
+        if (!GrabberSingleton.getInstance().isLosslessCompressionLog()) {
+            return;
+        }
+        // Group details
+        StringBuilder sbEntries = new StringBuilder();
+        StringBuilder groups = new StringBuilder();
+        for (int i = 0; i < rleEntries.size(); i++) {
+            int[] entry = rleEntries.get(i);
+            int count = entry[0];
+            int size = entry[1];
+            groups.append(String.format("[%dx%d]", count, size));
+            if (i < rleEntries.size() - 1) {
+                groups.append(",");
+            }
+        }
+        sbEntries.append(groups);
+        if (NetworkSingleton.getInstance().getRleMapInUse().contentEquals(sbEntries)) {
+            return;
+        }
+        NetworkSingleton.getInstance().setRleMapInUse(sbEntries.toString());
+        log.debug(sbEntries.toString());
+        // Visual printing
+        NetworkSingleton.printVisualRleMap(ledMatrixWithLeaders, groups, length);
+    }
+
+    /**
+     * Initialize Serial communication
+     */
+    public void initSerial() {
+        initSerial("", "");
+    }
+
+    /**
+     * Encodes a legacy USB frame with the device settings, a mode-1 RLE map, and
+     * the RGB color of each group leader. If the grouping exceeds the firmware's
+     * map limit or does not match the strip, a size-one group represents each LED.
+     *
+     * @param leds           one color per physical LED, in strip order
+     * @param baudRateToSend firmware baud rate code, or zero to keep the current rate
+     * @param ldrAction      LDR action to carry in this frame, or {@code 1} for no action
+     * @return the complete serial frame
+     * @throws IOException if even the size-one grouping exceeds the firmware's map limit
+     */
+    static byte[] encodeSerialFrame(Color[] leds, int baudRateToSend, int ldrAction) throws IOException {
+        var result = NetworkSingleton.builtRleLeaders(leds);
+        var ledMatrix = result.ledMatrix();
+        var entries = result.rleEntries();
+        int physical = 0;
+        int expectedColors = 0;
+        for (int[] entry : entries) {
+            physical += entry[0] * entry[1];
+            expectedColors += entry[0];
+        }
+        List<Color> leaderColors = new ArrayList<>();
+        if (physical == leds.length && ledMatrix != null && ledMatrix.size() == leds.length
+                && entries.size() <= Constants.MAX_RLE_ENTRIES) {
+            int ledIndex = 0;
+            for (LEDCoordinate coord : ledMatrix.values()) {
+                if (!coord.isGroupedLed()) {
+                    leaderColors.add(leds[ledIndex]);
+                }
+                ledIndex++;
+            }
+        }
+        // Static maps can disagree with the frame or split a group larger than 255 LEDs into extra leaders.
+        if (leaderColors.isEmpty() || leaderColors.size() != expectedColors) {
+            entries = NetworkSingleton.buildAllLeadersRleEntries(leds.length);
+            if (entries.size() > Constants.MAX_RLE_ENTRIES) {
+                throw new IOException("Too many LEDs for the USB RLE map");
+            }
+            leaderColors = Arrays.asList(leds);
+            if (GrabberSingleton.getInstance().isLosslessCompressionLog()) {
+                ledMatrix = NetworkSingleton.allLeaders(leds.length).ledMatrix();
+            }
+        }
+        printRleMaps(entries, ledMatrix, leds.length);
+        byte[] frame = new byte[Constants.SERIAL_PARAMS + 2 + entries.size() * 2 + leaderColors.size() * 3];
+        int j = computeChecksumAndData(frame, -1, baudRateToSend, ldrAction, leds.length);
+        frame[++j] = 1;
+        frame[++j] = (byte) entries.size();
+        for (int[] entry : entries) {
+            frame[++j] = (byte) entry[0];
+            frame[++j] = (byte) entry[1];
+        }
+        for (Color color : leaderColors) {
+            frame[++j] = (byte) color.getRed();
+            frame[++j] = (byte) color.getGreen();
+            frame[++j] = (byte) color.getBlue();
+        }
+        return frame;
     }
 
     /**
@@ -274,21 +397,8 @@ public class SerialManager {
     }
 
     /**
-     * Write and flush a complete frame while holding the output stream lock.
-     *
-     * @param output active serial output stream
-     * @param frame  encoded serial frame
-     * @throws IOException if writing or flushing the frame fails
-     */
-    private static void writeSerialFrame(OutputStream output, byte[] frame) throws IOException {
-        synchronized (output) {
-            output.write(frame);
-            output.flush();
-        }
-    }
-
-    /**
-     * Register the USB device, replay status lines read during detection, and enable serial output.
+     * Registers the USB device, replays its status lines, and starts serial output
+     * with the first video frame eligible for immediate transmission.
      *
      * @param serial       open serial port
      * @param request      identifier of the current connection request
@@ -305,6 +415,7 @@ public class SerialManager {
         log.info("Connected: Serial {} at {} baud", serial.getDescriptivePortName(), serial.getBaudRate());
         main.serialConnected = true;
         main.communicationError = false;
+        resetSerialPacing();
         main.output = serial.getOutputStream();
         listenSerialEvents(serial, request, pending, ongoingProbe);
         if (main.guiManager != null) {
@@ -333,6 +444,7 @@ public class SerialManager {
             public void serialEvent(SerialPortEvent event) {
                 if (event.getEventType() == SerialPort.LISTENING_EVENT_DATA_AVAILABLE) {
                     for (String line : readSerialLines(serial, pending)) {
+                        if (serial != MainSingleton.getInstance().serial) return;
                         handleSerialEvent(line);
                         if (awaitingRate) {
                             Enums.BaudRate detected = reportedBaudRate(line);
@@ -364,36 +476,17 @@ public class SerialManager {
     }
 
     /**
-     * Print RLE maps for debugging purposes, only if debug logging is enabled and the RLE map has changed since the last print to avoid log flooding.
+     * Attempts to send the current LED frame at the configured output rate.
+     * Early frames and frames that would queue behind a busy UART are skipped
+     * before encoding. The scheduler never sleeps or stores colors for a later send.
      *
-     * @param rleEntries           RLE entries
-     * @param ledMatrixWithLeaders array of leaders
-     * @param length               total number of LEDs in the strip
+     * @param leds one color per physical LED, or a single color for the whole strip
+     * @return {@code true} after the frame is written and flushed to the serial output stream,
+     *         or {@code false} if pacing, UART backlog, LED count or the connection prevents sending
+     * @throws IOException if the frame cannot be encoded, written, or flushed
      */
-    private static void printRleMaps(List<byte[]> rleEntries, LinkedHashMap<Integer, LEDCoordinate> ledMatrixWithLeaders, int length) {
-        if (!GrabberSingleton.getInstance().isLosslessCompressionLog()) {
-            return;
-        }
-        // Group details
-        StringBuilder sbEntries = new StringBuilder();
-        StringBuilder groups = new StringBuilder();
-        for (int i = 0; i < rleEntries.size(); i++) {
-            byte[] entry = rleEntries.get(i);
-            int count = entry[0] & 0xFF;
-            int size = entry[1] & 0xFF;
-            groups.append(String.format("[%dx%d]", count, size));
-            if (i < rleEntries.size() - 1) {
-                groups.append(",");
-            }
-        }
-        if (!sbEntries.isEmpty() && NetworkSingleton.getInstance().getRleMapInUse().contentEquals(sbEntries)) {
-            return;
-        }
-        sbEntries.append(groups);
-        NetworkSingleton.getInstance().setRleMapInUse(sbEntries.toString());
-        log.debug(sbEntries.toString());
-        // Visual printing
-        NetworkSingleton.printVisualRleMap(ledMatrixWithLeaders, groups, length);
+    public boolean sendColorsViaUSB(Color[] leds) throws IOException {
+        return sendColorsViaUSB(leds, 0, true);
     }
 
     /**
@@ -483,47 +576,41 @@ public class SerialManager {
     }
 
     /**
-     * Send color info via USB Serial
-     *
-     * @param leds array with colors
-     * @throws IOException can't write to serial
-     */
-    public void sendColorsViaUSB(Color[] leds) throws IOException {
-        // The firmware treats a zero baud rate code as no change.
-        sendColorsViaUSB(leds, 0);
-    }
-
-    /**
-     * Send LED colors and device settings once the serial firmware version has been verified.
+     * Sends one frame to a compatible firmware. Encoding, writing, and consuming
+     * a pending LDR action are serialized on the active output stream. If transmission
+     * fails, the pending action is restored unless a newer action has taken its place.
      *
      * @param leds           LED colors, or a single color for the whole strip
      * @param baudRateToSend firmware baud rate code, or zero to keep the current rate
-     * @throws IOException if writing to the serial port fails
+     * @param paced          {@code true} to apply video pacing, or {@code false} for an explicit device command
+     * @return {@code true} after a successful write and flush, or {@code false} when the frame is skipped
+     * @throws IOException if the frame cannot be encoded, written, or flushed
      */
-    private void sendColorsViaUSB(Color[] leds, int baudRateToSend) throws IOException {
-        OutputStream output = MainSingleton.getInstance().output;
-        if (output == null) {
-            return;
+    private boolean sendColorsViaUSB(Color[] leds, int baudRateToSend, boolean paced) throws IOException {
+        MainSingleton main = MainSingleton.getInstance();
+        OutputStream output = main.output;
+        int ledCount = main.ledNumber;
+        if (output == null || leds.length == 0 || ledCount <= 0 || ledCount > 0xffff
+                || (leds.length != 1 && leds.length != ledCount)) {
+            return false;
         }
         // Solid LED management
         if (leds.length == 1) {
-            Color c = leds[0];
-            leds = new Color[MainSingleton.getInstance().ledNumber];
-            for (int i = 0; i < MainSingleton.getInstance().ledNumber; i++) {
-                leds[i] = c;
-            }
-            MainSingleton.getInstance().colorInUse = leds[0];
-            boolean toggleLed = (leds[0].getRed() != 0 || leds[0].getGreen() != 0 || leds[0].getBlue() != 0);
-            if (toggleLed != MainSingleton.getInstance().config.isToggleLed()) {
-                MainSingleton.getInstance().config.setToggleLed(toggleLed);
+            Color color = leds[0];
+            leds = new Color[ledCount];
+            Arrays.fill(leds, color);
+            main.colorInUse = color;
+            boolean toggleLed = (color.getRGB() & 0xFFFFFF) != 0;
+            if (toggleLed != main.config.isToggleLed()) {
+                main.config.setToggleLed(toggleLed);
             }
         }
-        if (MainSingleton.getInstance().config.isFullFirmware()) {
-            MainSingleton.getInstance().fireflyEffect = 100;
+        if (main.config.isFullFirmware()) {
+            main.fireflyEffect = 100;
         } else {
             for (Enums.Effect ef : Enums.Effect.values()) {
-                if (ef.getBaseI18n().equals(MainSingleton.getInstance().config.getEffect())) {
-                    MainSingleton.getInstance().fireflyEffect = ef.ordinal() + 1;
+                if (ef.getBaseI18n().equals(main.config.getEffect())) {
+                    main.fireflyEffect = ef.ordinal() + 1;
                 }
             }
         }
@@ -534,128 +621,63 @@ public class SerialManager {
                 ManagerSingleton.getInstance().serialVersionOk = true;
             }
         }
-        if (ManagerSingleton.getInstance().serialVersionOk) {
-            byte[] ledsArray = implementRleCompressionLogic(leds, baudRateToSend);
-            if (baudRateToSend == 0) {
-                writeToSerialWithPacing(output, ledsArray);
-            } else {
-                writeSerialFrame(output, ledsArray);
+        if (!ManagerSingleton.getInstance().serialVersionOk) {
+            return false;
+        }
+        synchronized (output) {
+            if (output != main.output) {
+                return false;
             }
-        }
-    }
-
-    /**
-     * Implement RLE compression logic
-     *
-     * @param leds array with colors
-     * @param baudRateToSend firmware code for an explicit baud rate change, or zero
-     * @return leds array
-     */
-    private byte[] implementRleCompressionLogic(Color[] leds, int baudRateToSend) {
-        int j = -1;
-        // Create new RLE leaders (grouping + RLE entries are computed once inside builtRleLeaders)
-        NetworkSingleton.RleLeadersResult rleLeadersResult = NetworkSingleton.builtRleLeaders(leds);
-        LinkedHashMap<Integer, LEDCoordinate> ledMatrixWithLeaders = rleLeadersResult.ledMatrix();
-        List<Color> leaderColors = new ArrayList<>();
-        int ledIndex = 0;
-        for (LEDCoordinate coord : ledMatrixWithLeaders.values()) {
-            if (!coord.isGroupedLed()) {
-                leaderColors.add(leds[ledIndex]);
+            SerialFramePacer pacer = framePacer;
+            long now = paced ? frameClock.getAsLong() : 0;
+            long period = paced ? TimeUnit.SECONDS.toNanos(1) / Math.max(1, GStreamerGrabber.getTargetFramerateForDevice()) : 0;
+            if (paced && !pacer.isDue(now, period)) {
+                return false;
             }
-            ledIndex++;
+            SerialPort port = main.serial;
+            int baud = port != null && port == uartPort ? port.getBaudRate() : 0;
+            // Explicit commands bypass admission. A skipped video frame must
+            // leave both the pending LDR action and the target FPS slot intact.
+            if (paced && baud > 0 && !pacer.uart.accepts(now, period, baud, port)) {
+                return false;
+            }
+            int ldrAction = main.ldrAction.getAndSet(1);
+            boolean written = false;
+            try {
+                byte[] frame = encodeSerialFrame(leds, baudRateToSend, ldrAction);
+                long writeStart = baud > 0 ? frameClock.getAsLong() : 0;
+                output.write(frame);
+                output.flush();
+                written = true;
+                if (baud > 0) pacer.uart.written(writeStart, baud, frame.length);
+            } finally {
+                if (!written) {
+                    main.ldrAction.compareAndSet(1, ldrAction);
+                }
+            }
+            if (paced) {
+                pacer.recordSend(now, period);
+            }
+            return true;
         }
-        // Reuse the RLE entries already computed by builtRleLeaders, do not recompute the grouping here.
-        // Count and size are always <= 255 by construction (see NetworkSingleton#computeRleEntries),
-        // so narrowing to byte is safe.
-        List<byte[]> rleEntries = new ArrayList<>(rleLeadersResult.rleEntries().size());
-        for (int[] entry : rleLeadersResult.rleEntries()) {
-            rleEntries.add(new byte[]{(byte) entry[0], (byte) entry[1]});
-        }
-        byte numRleEntries = (byte) rleEntries.size();
-        // Dyanmic buffer size
-        int rleHeaderBytes = (2 + (rleEntries.size() * 2));
-        int colorBytesCount = (leaderColors.size() * 3);
-        // Visual debug output
-        printRleMaps(rleEntries, ledMatrixWithLeaders, leds.length);
-        byte[] ledsArray = new byte[Constants.SERIAL_PARAMS + rleHeaderBytes + colorBytesCount];
-        // Checksum with data config
-        j = computeChecksumAndData(ledsArray, j, baudRateToSend);
-        // Write RLE bytes
-        ledsArray[++j] = 1;
-        ledsArray[++j] = numRleEntries;
-        for (byte[] entry : rleEntries) {
-            ledsArray[++j] = entry[0]; // count
-            ledsArray[++j] = entry[1]; // size
-        }
-        // Built the final led array, this will be written to Serial with pacing control
-        for (Color color : leaderColors) {
-            ledsArray[++j] = (byte) color.getRed();
-            ledsArray[++j] = (byte) color.getGreen();
-            ledsArray[++j] = (byte) color.getBlue();
-        }
-        return ledsArray;
     }
 
     /**
-     * Write to serial with pacing control to prevent overwhelming the microcontroller with too many frames in a short time,
-     * especially during the initial ramp-up phase of the flow.
-     *
-     * @param output active serial stream
-     * @param ledsArray encoded serial frame containing LED colors and device settings
-     * @throws IOException can't write to serial
-     */
-    private void writeToSerialWithPacing(OutputStream output, byte[] ledsArray) throws IOException {
-        long currentTime = System.currentTimeMillis();
-        GrabberSingleton grabber = GrabberSingleton.getInstance();
-        if (grabber.getFlowStartTime() == 0) {
-            grabber.setFlowStartTime(currentTime);
-            grabber.setLastSecondMark(currentTime);
-            grabber.setLastActualSendTime(currentTime);
-            grabber.setCurrentSecondToken(0);
-        }
-        // Reset the token counter every second (Time window)
-        if (currentTime - grabber.getLastSecondMark() >= 1000) {
-            grabber.setLastSecondMark(currentTime);
-            grabber.setCurrentSecondToken(0);
-        }
-        // Dynamic calculation of the maximum framerate (10 second cubic ramp)
-        long targetFramerate = GStreamerGrabber.getTargetFramerateForDevice();
-        long elapsedMs = currentTime - grabber.getFlowStartTime();
-        // Normalized progress factor (from 0.0 to 1.0 over 10 seconds)
-        double progressFactor = Math.min(1.0, elapsedMs / 10000.0);
-        // Cubic curve to ensure a stable 1 FPS at the beginning (as seen in logs)
-        double curvedProgress = Math.pow(progressFactor, 3);
-        // The framerate limit for this specific second
-        int currentMaxFramerate = (int) Math.clamp(targetFramerate * curvedProgress, 1, targetFramerate);
-        //  Hard Limit check on current second tokens (Simplified Token Bucket)
-        if (grabber.getCurrentSecondToken() >= currentMaxFramerate) {
-            return; // Framerate drop: we have exhausted the allowed frames for this second of the ramp
-        }
-        // Static anti-burst control (Dynamic minimum distance between successive frames)
-        long minDelayMs = 1000 / currentMaxFramerate;
-        // Apply a tolerance/slack to the minimum delay when at full regime, otherwise physiological thread jitter will cause spurious frame drops.
-        if (progressFactor >= 1.0) {
-            minDelayMs = minDelayMs - 3; // Lowers the threshold at full regime to let framerate pass smoothly with 3ms jitter
-        }
-        long timeSinceLastSend = currentTime - grabber.getLastActualSendTime();
-        if (timeSinceLastSend < minDelayMs) {
-            return; // Framerate drop: the frame is arriving too quickly compared to the current ramp pacing
-        }
-        // Transmit the data
-        writeSerialFrame(output, ledsArray);
-        // Update used tokens and the last successful send timestamp
-        grabber.setCurrentSecondToken(grabber.getCurrentSecondToken() + 1);
-        grabber.setLastActualSendTime(currentTime);
-    }
-
-    /**
-     * Handle an event on the serial port. Read the data and print it.
+     * Processes a firmware status line. Only the classic ESP32 and ESP8266
+     * builds use an external UART bridge. Native USB and unidentified boards
+     * retain ordinary FPS pacing until a UART is positively identified.
      *
      * @param inputLine input string
      */
     public void handleSerialEvent(String inputLine) {
         try {
             log.debug(inputLine);
+            if (inputLine.startsWith(Constants.SERIAL_BOARD)) {
+                String board = inputLine.substring(Constants.SERIAL_BOARD.length()).trim();
+                boolean uart = Enums.SupportedDevice.ESP8266.name().equals(board)
+                        || Enums.SupportedDevice.ESP32.name().equals(board);
+                uartPort = uart ? MainSingleton.getInstance().serial : null;
+            }
             GuiSingleton.getInstance().deviceTableData.forEach(glowWormDevice -> {
                 if (glowWormDevice.getDeviceName().equals(Constants.USB_DEVICE)) {
                     if (!MainSingleton.getInstance().config.isMqttEnable() && MainSingleton.getInstance().config.isFullFirmware()) {
@@ -732,7 +754,7 @@ public class SerialManager {
     }
 
     /**
-     * Send the current LED and device parameters over serial.
+     * Sends a solid color and device settings over serial, outside video pacing.
      *
      * @param r red channel value
      * @param g green channel value
@@ -740,6 +762,52 @@ public class SerialManager {
      */
     public void sendSerialParams(int r, int g, int b) {
         sendSerialParams(r, g, b, 0);
+    }
+
+    /**
+     * Sends a solid color and device settings outside video pacing. A nonzero
+     * baud rate code requests a firmware baud rate change.
+     *
+     * @param r              red channel value
+     * @param g              green channel value
+     * @param b              blue channel value
+     * @param baudRateToSend firmware baud rate code, or zero to keep the current rate
+     */
+    public void sendSerialParams(int r, int g, int b, int baudRateToSend) {
+        try {
+            sendColorsViaUSB(new Color[]{new Color(r, g, b)}, baudRateToSend, false);
+        } catch (IOException e) {
+            log.error(e.getMessage());
+        }
+    }
+
+    /**
+     * Release the current serial port and clear its device entry while keeping the connection request valid for retries.
+     */
+    private void closeSerialPort() {
+        setBaudRateScanNotice(null);
+        log.debug("Closing serial connection");
+        MainSingleton main = MainSingleton.getInstance();
+        OutputStream output = main.output;
+        main.output = null;
+        uartPort = null;
+        main.serialConnected = false;
+        ManagerSingleton.getInstance().serialVersionOk = false;
+        if (output != null) {
+            try {
+                output.flush();
+                output.close();
+            } catch (IOException e) {
+                log.error(e.getMessage());
+            }
+        }
+        if (main.serial != null) {
+            main.serial.removeDataListener();
+            main.serial.setDTRandRTS(false, false);
+            main.serial.closePort();
+            main.serial = null;
+            GuiSingleton.getInstance().deviceTableData.removeIf(entry -> Constants.USB_DEVICE.equals(entry.getDeviceName()));
+        }
     }
 
     /**
@@ -772,18 +840,43 @@ public class SerialManager {
     }
 
     /**
-     * Send a solid color and device settings with an optional firmware baud rate change.
-     *
-     * @param r              red channel value
-     * @param g              green channel value
-     * @param b              blue channel value
-     * @param baudRateToSend firmware baud rate code, or zero to keep the current rate
+     * Tracks the target cadence separately from actual USB write times. A producer
+     * running at 75 FPS, for example, cannot hit every 60 FPS deadline exactly.
+     * Advancing the scheduled time preserves the average rate without holding a frame.
      */
-    public void sendSerialParams(int r, int g, int b, int baudRateToSend) {
-        try {
-            sendColorsViaUSB(new Color[]{new Color(r, g, b)}, baudRateToSend);
-        } catch (IOException e) {
-            log.error(e.getMessage());
+    private static final class SerialFramePacer {
+        private final UartBudget uart = new UartBudget();
+        private long periodNanos;
+        private long nextDeadline;
+        private long lastSend;
+
+        /**
+         * Allows small variations in capture time. The minimum spacing prevents a
+         * late frame and the next early frame from being sent back to back.
+         *
+         * @param now    current monotonic time in nanoseconds
+         * @param period requested time between frames in nanoseconds
+         * @return whether the current frame can be sent immediately
+         */
+        boolean isDue(long now, long period) {
+            if (period != periodNanos) return true;
+            long tolerance = Math.min(TimeUnit.MILLISECONDS.toNanos(3), period / 4);
+            return nextDeadline - now <= tolerance && now - lastSend >= period / 2;
+        }
+
+        /**
+         * Advances the schedule only after a successful write. Start a new cadence
+         * on the first frame, on a rate change, or after missing a whole period.
+         * Subtraction keeps comparisons valid across a nanoTime wrap.
+         *
+         * @param now    time sampled before encoding the frame, in nanoseconds
+         * @param period requested time between frames in nanoseconds
+         */
+        void recordSend(long now, long period) {
+            boolean restart = period != periodNanos || now - nextDeadline >= period;
+            nextDeadline = (restart ? now : nextDeadline) + period;
+            lastSend = now;
+            periodNanos = period;
         }
     }
 
@@ -812,30 +905,77 @@ public class SerialManager {
     }
 
     /**
-     * Release the current serial port and clear its device entry while keeping the connection request valid for retries.
+     * Estimates when the USB-to-UART bridge can start the next frame. The
+     * driver's output queue may already be empty while bytes are still on
+     * the wire. Keep only a deadline, never a copy of the pending colors.
+     * Access is serialized by the same output lock as the frame pacer.
      */
-    private void closeSerialPort() {
-        setBaudRateScanNotice(null);
-        log.debug("Closing serial connection");
-        MainSingleton main = MainSingleton.getInstance();
-        OutputStream output = main.output;
-        main.output = null;
-        main.serialConnected = false;
-        ManagerSingleton.getInstance().serialVersionOk = false;
-        if (output != null) {
-            try {
-                output.flush();
-                output.close();
-            } catch (IOException e) {
-                log.error(e.getMessage());
-            }
+    private static final class UartBudget {
+        private static final long MAX_QUEUE_NANOS = TimeUnit.MILLISECONDS.toNanos(10);
+        private int baud;
+        private long freeAt;
+        private long lastCandidate;
+
+        /**
+         * Computes the transmission time for 8N1, including the start and stop bits.
+         *
+         * @param bytes positive number of encoded or queued bytes
+         * @param rate  active baud rate, strictly positive
+         * @return time in nanoseconds, rounded up
+         */
+        private static long duration(int bytes, int rate) {
+            return Math.ceilDiv(TimeUnit.SECONDS.toNanos(10L * bytes), rate);
         }
-        if (main.serial != null) {
-            main.serial.removeDataListener();
-            main.serial.setDTRandRTS(false, false);
-            main.serial.closePort();
-            main.serial = null;
-            GuiSingleton.getInstance().deviceTableData.removeIf(entry -> Constants.USB_DEVICE.equals(entry.getDeviceName()));
+
+        /**
+         * Allows a short overlap to keep the line busy when the capture period
+         * does not divide the transmission time evenly. If another capture is
+         * likely before this one could start, leave the slot for fresher colors.
+         * Use the slower of the target and observed rates so an early capture
+         * does not shrink the window below one target period. The 10 ms ceiling
+         * applies only to the estimated wait before starting transmission.
+         *
+         * @param now    monotonic time of this eligible video frame
+         * @param period target time between video frames in nanoseconds
+         * @param rate   active port rate in bits per second
+         * @param port   active UART, whose driver may also report pending bytes
+         * @return whether the frame can be submitted without waiting in Firefly
+         */
+        boolean accepts(long now, long period, int rate, SerialPort port) {
+            long window = MAX_QUEUE_NANOS;
+            if (rate == baud) window = Math.min(window, Math.max(period, now - lastCandidate));
+            lastCandidate = now;
+            long remaining = rate == baud ? freeAt - now : 0;
+            // Avoid a native driver call if the wire alone is already too busy.
+            if (remaining >= window) return false;
+            // Both estimates can describe the same bytes. Adding them would
+            // throttle healthy ports. A missing driver count leaves the estimate intact.
+            int queued = port.bytesAwaitingWrite();
+            if (queued > 0) {
+                long driverWait = duration(queued, rate);
+                if (driverWait >= window) return false;
+                remaining = Math.max(remaining, driverWait);
+            }
+            baud = rate;
+            freeAt = now + Math.max(0, remaining);
+            return true;
+        }
+
+        /**
+         * Accounts for the actual encoded size after a successful write,
+         * including explicit commands. Time spent in the write counts toward
+         * transmission, so a blocking driver does not incur a second delay.
+         *
+         * @param start monotonic time immediately before writing
+         * @param rate  baud rate used for this write
+         * @param bytes complete encoded frame length including settings and RLE map
+         */
+        void written(long start, int rate, int bytes) {
+            // An unpaced command can be the first write at this baud rate.
+            if (baud != rate) lastCandidate = start;
+            if (baud != rate || freeAt - start < 0) freeAt = start;
+            baud = rate;
+            freeAt += duration(bytes, rate);
         }
     }
 

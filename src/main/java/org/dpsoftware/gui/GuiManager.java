@@ -43,7 +43,6 @@ import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.Enums;
 import org.dpsoftware.config.LocalizedEnum;
-import org.dpsoftware.grabber.GrabberSingleton;
 import org.dpsoftware.grabber.SimdBenchmark;
 import org.dpsoftware.gui.controllers.SettingsController;
 import org.dpsoftware.gui.trayicon.TrayIconAppIndicator;
@@ -815,12 +814,12 @@ public class GuiManager {
     }
 
     /**
-     * Stop capturing threads
+     * Stops capture and clears the USB pacing deadline so the next capture can send its first frame immediately.
      *
      * @param publishToTopic send info to the microcontroller via MQTT or via HTTP GET
      */
     public void stopCapturingThreads(boolean publishToTopic) {
-        if (GrabberSingleton.getInstance() != null) GrabberSingleton.getInstance().resetFlowRamp();
+        SerialManager.resetSerialPacing();
         if (((ManagerSingleton.getInstance().client != null) || MainSingleton.getInstance().config.isFullFirmware()) && publishToTopic) {
             if (NativeExecutor.isLinux()) {
                 CommonUtility.delayMilliseconds(() -> {

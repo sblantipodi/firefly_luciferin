@@ -246,9 +246,11 @@ public class GStreamerGrabber {
     }
 
     /**
-     * Implement framerate logic
+     * Resolves the output frame rate used for device pacing. An active smoothing
+     * target takes precedence. Otherwise, an unlocked capture rate uses Firefly's
+     * application-wide frame rate cap.
      *
-     * @return target framerate for the Glow Worm Device
+     * @return target frames per second for Glow Worm
      */
     public static long getTargetFramerateForDevice() {
         MainSingleton main = MainSingleton.getInstance();
@@ -256,7 +258,9 @@ public class GStreamerGrabber {
         if (!main.getConfig().getSmoothingType().equals(Enums.Smoothing.DISABLED.getBaseI18n()) && main.getConfig().getSmoothingTargetFramerate() > 0) {
             targetFramerate = main.getConfig().getSmoothingTargetFramerate();
         } else {
-            targetFramerate = Integer.parseInt(main.getConfig().getDesiredFramerate());
+            String desired = main.getConfig().getDesiredFramerate();
+            targetFramerate = Integer.parseInt(Enums.Framerate.UNLOCKED.getBaseI18n().equals(desired)
+                    ? Constants.FRAMERATE_CAP : desired);
         }
         return targetFramerate;
     }

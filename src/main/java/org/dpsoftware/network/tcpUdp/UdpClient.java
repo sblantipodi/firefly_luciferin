@@ -33,8 +33,8 @@ import org.dpsoftware.utilities.CommonUtility;
 import java.awt.*;
 import java.io.IOException;
 import java.net.*;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 
@@ -44,21 +44,23 @@ import java.util.List;
 @Slf4j
 public class UdpClient {
 
+    private static final String GROUP_PREFIX = "DPsoftwareGRP,";
     public final DatagramSocket socket;
     final int UDP_PORT = Constants.UDP_PORT;
     private final InetAddress address;
 
     /**
-     * Rolling frame sequence counter (0-255). Incremented for every new captured frame.
-     * The firmware uses this to detect when chunks belong to different frames,
-     * allowing safe rejection of orphaned chunks without relying on a timing threshold.
+     * Sequence number for this socket's outgoing frames. Each nonempty frame advances
+     * it modulo 256. Its map and all of its chunks carry the same value.
      */
     private int frameNum = 0;
 
     /**
-     * UDP constructor for the socket
+     * Opens a UDP socket for LED streaming and requests a send buffer sized for a burst of frame chunks.
      *
-     * @param deviceIP device IP
+     * @param deviceIP address or host name of the Glow Worm device
+     * @throws SocketException if the socket cannot be opened or configured
+     * @throws UnknownHostException if the device address cannot be resolved
      */
     public UdpClient(String deviceIP) throws SocketException, UnknownHostException {
         address = InetAddress.getByName(deviceIP);
@@ -99,19 +101,14 @@ public class UdpClient {
     }
 
     /**
-     * Send message
+     * Packs a color for the UDP protocol. Forcing an opaque alpha byte keeps the
+     * signed decimal representation within nine characters.
      *
-     * @param msg to send
+     * @param color source color
+     * @return the packed RGB value with an opaque alpha byte
      */
-    public void sendUdpStream(String msg) {
-        byte[] buf = msg.getBytes();
-        DatagramPacket packet = new DatagramPacket(buf, buf.length, address, UDP_PORT);
-        try {
-            socket.send(packet);
-        } catch (IOException e) {
-            socket.close();
-            log.error(e.getMessage());
-        }
+    private static int wireRgb(Color color) {
+        return color.getRGB() | 0xFF000000;
     }
 
     /**
@@ -157,16 +154,30 @@ public class UdpClient {
         log.trace(formatted);
     }
 
-    // Only RGB is transmitted. Opaque ARGB keeps each signed decimal color
-    // within nine characters, even for inputs with an alpha channel.
-    private static int wireRgb(Color color) {
-        return color.getRGB() | 0xFF000000;
+    /**
+     * Sends one datagram. UTF-8 keeps every ASCII field in the LED protocol
+     * at one byte per character, independent of the platform default charset.
+     *
+     * @param msg complete wire payload without a trailing NUL
+     */
+    public void sendUdpStream(String msg) {
+        byte[] buf = msg.getBytes(StandardCharsets.UTF_8);
+        DatagramPacket packet = new DatagramPacket(buf, buf.length, address, UDP_PORT);
+        try {
+            socket.send(packet);
+        } catch (IOException e) {
+            socket.close();
+            log.error(e.getMessage());
+        }
     }
 
     /**
-     * Organize led data and send it via UDP stream
+     * Sends one LED frame as UDP color chunks. The receiver gets the RLE map
+     * in the first chunk when it fits, or in a separate datagram before the chunks.
+     * A map that cannot describe the frame within the firmware's limits is replaced
+     * by size-one groups so every physical LED gets its own color.
      *
-     * @param leds array containing color information
+     * @param leds one color per physical LED, in strip order
      */
     public void manageStream(Color[] leds) {
         if (leds.length == 0) return;
@@ -201,44 +212,50 @@ public class UdpClient {
             compressedLeds = leaderColors.toArray(new Color[0]);
         }
         printRleMapForDebug(rleMap, ledMatrixWithLeaders, leds.length);
-        String[] rleparts = rleMap.split(",", 4);
-        String rleInline = rleparts[2] + "," + rleparts[3]; // "numEntries,c1xs1,..."
-        int numLedsPhysical = leds.length;
-        int chunkTotal = (int) Math.ceil((double) compressedLeds.length / Constants.UDP_CHUNK_SIZE);
-        // How big is first chunk with and inline RLE map?
-        Color[] firstChunk = Arrays.copyOfRange(compressedLeds, 0, Math.min(Constants.UDP_CHUNK_SIZE, compressedLeds.length));
-        int colorsLen = 0;
-        for (Color c : firstChunk) colorsLen += String.valueOf(wireRgb(c)).length() + 1;
-        int headerLen = 40; // header length estimation with a 40 bytes
-        int inlineChunk0Size = headerLen + rleInline.length() + colorsLen;
-        boolean rleInlineFits = inlineChunk0Size <= Constants.SAFE_PACKET_SIZE;
-        if (!rleInlineFits) {
-            // This is too big send a separate RLE map
-            sendUdpStream("DPsoftwareGRP," + rleparts[1] + "," + rleInline + "," + frameNum);
-            if (Constants.UDP_MICROCONTROLLER_REST_TIME > 0) {
-                CommonUtility.sleepMilliseconds(Constants.UDP_MICROCONTROLLER_REST_TIME);
-            }
-        }
+        sendChunks(leds.length, compressedLeds, rleMap, frameNum);
+    }
+
+    /**
+     * Encodes each color once. All wire fields are ASCII, so the exact length
+     * of chunk zero determines whether its map fits the firmware buffer.
+     * Keep the fixed color count per chunk even when the map needs its own
+     * datagram, since older receivers calculate offsets from the chunk number.
+     *
+     * @param physical number of LEDs after expansion
+     * @param colors   one color per RLE group, in strip order
+     * @param rleMap   validated standalone map without its sequence suffix
+     * @param sequence shared frame number for the map and all color packets
+     */
+    private void sendChunks(int physical, Color[] colors, String rleMap, int sequence) {
+        int brightness = AudioSingleton.getInstance().AUDIO_BRIGHTNESS;
+        if (brightness == 255) brightness = CommonUtility.getNightBrightness();
+        int chunkTotal = Math.ceilDiv(colors.length, Constants.UDP_CHUNK_SIZE);
+        StringBuilder packet = new StringBuilder(Constants.UDP_MAX_BUFFER_SIZE);
+        boolean inline = true;
         for (int chunkNum = 0; chunkNum < chunkTotal; chunkNum++) {
-            StringBuilder sb = new StringBuilder();
-            sb.append("DPsoftware").append(",");
-            sb.append(numLedsPhysical).append(",");
-            sb.append((AudioSingleton.getInstance().AUDIO_BRIGHTNESS == 255 ? CommonUtility.getNightBrightness() : AudioSingleton.getInstance().AUDIO_BRIGHTNESS)).append(",");
-            sb.append(chunkTotal).append(",");
-            sb.append(chunkNum).append(",");
-            sb.append(frameNum).append(",");
-            sb.append(rleInlineFits ? "1" : "0").append(","); // flag: 1=RLE inline in chunk0, 0=separate packet GRP
-            if (chunkNum == 0 && rleInlineFits) {
-                sb.append(rleInline).append(",");
+            packet.setLength(0);
+            packet.append("DPsoftware,").append(physical).append(',').append(brightness)
+                    .append(',').append(chunkTotal).append(',').append(chunkNum).append(',').append(sequence)
+                    .append(',').append(inline ? '1' : '0');
+            int headerEnd = packet.length();
+            int start = chunkNum * Constants.UDP_CHUNK_SIZE;
+            int end = Math.min(start + Constants.UDP_CHUNK_SIZE, colors.length);
+            for (int i = start; i < end; i++) packet.append(',').append(wireRgb(colors[i]));
+            if (chunkNum == 0) {
+                // Include the comma before the entry count, omitting the standalone prefix and LED count.
+                int mapStart = rleMap.indexOf(',', GROUP_PREFIX.length());
+                inline = packet.length() + rleMap.length() - mapStart <= Constants.UDP_MAX_BUFFER_SIZE;
+                if (inline) {
+                    packet.insert(headerEnd, rleMap, mapStart, rleMap.length());
+                } else {
+                    packet.setCharAt(headerEnd - 1, '0');
+                    sendUdpStream(rleMap + "," + sequence);
+                    if (Constants.UDP_MICROCONTROLLER_REST_TIME > 0) {
+                        CommonUtility.sleepMilliseconds(Constants.UDP_MICROCONTROLLER_REST_TIME);
+                    }
+                }
             }
-            int chunkSizeInteger = Constants.UDP_CHUNK_SIZE * chunkNum;
-            int nextChunk = chunkSizeInteger + Constants.UDP_CHUNK_SIZE;
-            Color[] ledChunk = Arrays.copyOfRange(compressedLeds, chunkSizeInteger, Math.min(nextChunk, compressedLeds.length));
-            for (int i = 0; i < ledChunk.length; i++) {
-                sb.append(wireRgb(ledChunk[i]));
-                if (i < ledChunk.length - 1) sb.append(",");
-            }
-            sendUdpStream(sb.toString());
+            sendUdpStream(packet.toString());
             if (Constants.UDP_MICROCONTROLLER_REST_TIME > 0) {
                 CommonUtility.sleepMilliseconds(Constants.UDP_MICROCONTROLLER_REST_TIME);
             }
@@ -253,22 +270,21 @@ public class UdpClient {
     }
 
     /**
-     * Builds a compact RLE (Run-Length Encoding) group map string from already-computed RLE entries.
-     * The map is used by the ESP32 to expand compressed color streams.
-     * Format: "DPsoftwareGRP,<numLedsPhysical>,<numRleEntries>,<count1>x<size1>,..."
-     * The RLE entries must come from {@link NetworkSingleton#computeRleEntries} (via
-     * {@link NetworkSingleton#builtRleLeaders}), this method does not recompute the grouping.
+     * Formats precomputed RLE entries for the UDP receiver. The result starts with
+     * {@code DPsoftwareGRP,<numLedsPhysical>,<numRleEntries>} followed by
+     * comma-separated {@code countxsize} pairs. The caller appends the frame sequence
+     * when sending the map as a separate datagram.
      *
      * @param numLedsPhysical total number of physical LEDs
-     * @param rleEntries      pre-computed RLE entries, each one is {count, size}
-     * @return the RLE-encoded group map string ready to send via UDP
+     * @param rleEntries      pairs of consecutive group count and group size
+     * @return the map before the frame sequence, or an empty string for a null or empty list
      */
     public String buildRleGroupMap(int numLedsPhysical, List<int[]> rleEntries) {
         if (rleEntries == null || rleEntries.isEmpty()) {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("DPsoftwareGRP").append(",");
+        sb.append(GROUP_PREFIX);
         sb.append(numLedsPhysical).append(",");
         sb.append(rleEntries.size()).append(",");
         for (int j = 0; j < rleEntries.size(); j++) {

@@ -34,9 +34,7 @@ import org.dpsoftware.grabber.GrabberSingleton;
 import org.dpsoftware.utilities.CommonUtility;
 
 import java.awt.*;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
+import java.util.*;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
@@ -75,6 +73,31 @@ public class NetworkSingleton {
     public static int lastRleGroupCount = 0;
     public static int lastRleLeaderCount = 0;
     public static Color[] lastRleLedsColors = null;
+
+    // Publish the flags and their encoded layout together. The cache holds
+    // one layout only, with no colors, frame history or configuration references.
+    private static volatile StaticGroups lastStaticGroups;
+
+    /**
+     * Builds a fallback RLE map with one color per physical LED. Each group has
+     * size one, and each map entry covers up to 255 consecutive groups to fit
+     * the firmware's one-byte count field.
+     *
+     * @param totalLeds total number of physical LEDs
+     * @return pairs of group count and size one, or an empty list for a nonpositive LED count
+     */
+    public static List<int[]> buildAllLeadersRleEntries(int totalLeds) {
+        List<int[]> rle = new ArrayList<>();
+        int remaining = totalLeds;
+        while (remaining > 255) {
+            rle.add(new int[]{255, 1});
+            remaining -= 255;
+        }
+        if (remaining > 0) {
+            rle.add(new int[]{remaining, 1});
+        }
+        return rle;
+    }
 
     /**
      * Orders the zoned list based on the zones and monitor numbers.
@@ -273,33 +296,77 @@ public class NetworkSingleton {
     }
 
     /**
-     * Builds the RLE entries for an "all leaders" matrix (RLE disabled) without re-scanning the LED
-     * array: every LED is its own group of size 1, so the entries are a closed-form split into
-     * chunks of 255 (firmware single-byte count limit).
+     * Maps static group boundaries from capture order to the colors already
+     * arranged by Firefly for the physical strip. A follower at index i shares
+     * its color with i - 1. Reversing the strip moves that boundary to n - i,
+     * one position beyond the reversed pixel. The starting offset then rotates
+     * the boundaries left. Position zero always starts a group, so a group
+     * crossing the strip ends contributes one color at each end.
      *
-     * @param totalLeds total number of physical LEDs
-     * @return list of RLE entries, each one is {count, size=1}
+     * @param config source of the capture matrix, orientation and starting offset
+     * @param leds colors in transmission order, shared by USB and UDP
+     * @return physical leader flags and their RLE entries, shared as read-only data
      */
-    static List<int[]> buildAllLeadersRleEntries(int totalLeds) {
-        List<int[]> rle = new ArrayList<>();
-        int remaining = totalLeds;
-        while (remaining > 255) {
-            rle.add(new int[]{255, 1});
-            remaining -= 255;
+    private static RleLeadersResult staticGroups(Configuration config, Color[] leds) {
+        var matrix = config.getLedMatrix() == null || config.getDefaultLedMatrix() == null
+                ? null : config.getLedMatrixInUse(config.getDefaultLedMatrix());
+        int count = leds.length;
+        boolean[] followers = new boolean[count];
+        // A different-sized satellite has no matching capture layout. With
+        // every flag clear the receiver gets one color per physical LED.
+        if (count == 0 || matrix == null || matrix.size() != count || matrix.firstEntry().getValue().isGroupedLed()) {
+            return staticLayout(followers);
         }
-        if (remaining > 0) {
-            rle.add(new int[]{remaining, 1});
+        boolean clockwise = Enums.Orientation.CLOCKWISE.getBaseI18n().equalsIgnoreCase(config.getOrientation());
+        int offset = Math.floorMod(config.getLedStartOffset(), count);
+        int position = offset == 0 ? 0 : count - offset;
+        for (LEDCoordinate led : matrix.values()) {
+            // Satellite resampling can change colors even at the same strip length.
+            // Never merge different RGB values or merge across a configured boundary.
+            followers[position] = position != 0 && led.isGroupedLed()
+                    && ((leds[position].getRGB() ^ leds[position - 1].getRGB()) & 0xFFFFFF) == 0;
+            if (clockwise) {
+                if (--position < 0) position = count - 1;
+            } else if (++position == count) {
+                position = 0;
+            }
         }
-        return rle;
+        return staticLayout(followers);
     }
 
     /**
-     * Generates a new map with the updated groupedLed status based on color changes,
-     * leaving the original input map completely unaltered (Deep Copy), together with the
-     * already-computed RLE entries for that map.
+     * Reuses the last static layout only if every physical boundary still
+     * matches. Checking the flags also detects edits made in place to the
+     * capture matrix. Both transports always read colors from the current frame.
      *
-     * @param leds The current array of LED colors
-     * @return an {@link RleLeadersResult} with the annotated LED matrix and its RLE entries.
+     * @param followers new strip-order flags, owned by this method after the call
+     * @return the shared layout, with no reference to frame colors
+     */
+    private static RleLeadersResult staticLayout(boolean[] followers) {
+        StaticGroups cached = lastStaticGroups;
+        if (cached != null && Arrays.equals(cached.followers(), followers)) return cached.layout();
+        int count = followers.length;
+        var physical = LinkedHashMap.<Integer, LEDCoordinate>newLinkedHashMap(count);
+        for (int i = 0; i < count; ++i) {
+            var coordinate = new LEDCoordinate();
+            coordinate.setGroupedLed(followers[i]);
+            physical.put(i + 1, coordinate);
+        }
+        var layout = new RleLeadersResult(physical, computeRleEntries(physical));
+        lastStaticGroups = new StaticGroups(followers, layout);
+        return layout;
+    }
+
+    /**
+     * Selects the LED grouping and computes its RLE entries. Dynamic compression
+     * groups consecutive equal colors and falls back to one color per LED when
+     * the estimated encoded size exceeds the original color data. With dynamic
+     * compression disabled, the configured groups follow the strip orientation
+     * and offset. The input colors are already in that order and are never moved here.
+     * Callers should verify that the map fits their transport and matches the frame.
+     *
+     * @param leds one color per physical LED, in strip order
+     * @return the selected LED matrix and its precomputed RLE entries
      */
     @SuppressWarnings("all")
     public static RleLeadersResult builtRleLeaders(Color[] leds) {
@@ -308,8 +375,7 @@ public class NetworkSingleton {
             lastRleLedsColors = leds.clone();
         }
         if (!config.isUseLosslessCompression()) {
-            LinkedHashMap<Integer, LEDCoordinate> defaultMatrix = config.getLedMatrix().get(config.getDefaultLedMatrix());
-            return new RleLeadersResult(defaultMatrix, computeRleEntries(defaultMatrix));
+            return staticGroups(config, leds);
         }
         // Apply the dynamic color based grouping logic on the cloned matrix
         Color tmpC = null;
@@ -356,7 +422,12 @@ public class NetworkSingleton {
     }
 
     /**
-     * Encode each LED separately when grouping is inefficient or exceeds the receiver's map limits.
+     * Builds the fallback matrix and RLE map in which each physical LED is its
+     * own group leader. This preserves the frame's colors when a grouped map
+     * exceeds the receiver's limits or does not match the strip.
+     *
+     * @param ledCount number of physical LEDs in the frame
+     * @return a one-based LED matrix and the matching size-one RLE entries
      */
     public static RleLeadersResult allLeaders(int ledCount) {
         LinkedHashMap<Integer, LEDCoordinate> matrix = new LinkedHashMap<>();
@@ -366,6 +437,9 @@ public class NetworkSingleton {
             matrix.put(i, coord);
         }
         return new RleLeadersResult(matrix, buildAllLeadersRleEntries(ledCount));
+    }
+
+    private record StaticGroups(boolean[] followers, RleLeadersResult layout) {
     }
 
     /**
@@ -413,8 +487,9 @@ public class NetworkSingleton {
     }
 
     /**
-     * Result of the RLE leader computation: the LED matrix annotated with leader/follower flags,
-     * paired with the already-computed RLE group entries. Callers (e.g. {@link org.dpsoftware.network.tcpUdp.UdpClient})
+     * Read-only layout of the physical LED strip. Static layouts can be reused
+     * across frames, so callers must leave the matrix, flags and entries unchanged.
+     * Callers (e.g. {@link org.dpsoftware.network.tcpUdp.UdpClient})
      * must reuse {@link #rleEntries()} to build the wire payload instead of recomputing the grouping,
      * since the grouping/RLE-encoding pass already ran once inside {@link #builtRleLeaders}.
      *
