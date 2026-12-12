@@ -66,6 +66,7 @@ public class GrabberManager {
     public GStreamerGrabber vc;
     private boolean linuxPingUnavailable = false;
     private String linuxPipelineParams;
+    private int usbResamplingFactor; // Zero for display capture.
     private PipelineManager.XdgStreamDetails xdgStreamDetails;
     private static final long CAPTURE_PROBE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(10);
     private CaptureMethodSelection captureSelection;
@@ -244,6 +245,12 @@ public class GrabberManager {
      * @param reason watchdog condition that triggered the restart
      */
     void restartCapturePipeline(MainSingleton main, CaptureFailures failures, String reason) {
+        // USB input caps are fixed in the source bin. Updating the appsink alone would upscale the old frames.
+        if (GrabberSingleton.getInstance().pipe != null && usbResamplingFactor != 0
+                && usbResamplingFactor != main.getConfig().getResamplingFactor()) {
+            releaseCapturePipeline();
+            failures.reset();
+        }
         if (GrabberSingleton.getInstance().pipe != null) {
             log.info("Restarting pipeline (reason={})", reason);
             GrabberSingleton.getInstance().pipe.stop();
@@ -402,7 +409,7 @@ public class GrabberManager {
                 log.warn("Capture pipeline unavailable; retrying in three seconds", e);
             }
             try {
-                releaseProbePipeline();
+                releaseCapturePipeline();
             } catch (RuntimeException cleanupFailure) {
                 log.warn("Cannot release failed capture pipeline", cleanupFailure);
             }
@@ -415,23 +422,26 @@ public class GrabberManager {
      * @param main current application state and capture configuration
      */
     private void startPipeline(MainSingleton main) {
+        Configuration config = main.getConfig();
+        Configuration.CaptureMethod method = Configuration.CaptureMethod.valueOf(config.getCaptureMethod());
+        usbResamplingFactor = method.isUsb() ? config.getResamplingFactor() : 0;
         String description;
         if (NativeExecutor.isWindows()) {
-            String friendlyName = main.getConfig().getCaptureDeviceFriendlyName();
-            if (main.getConfig().getCaptureMethod().equals(Configuration.CaptureMethod.DDUPL_DX11.name())) {
-                String monitorNativePeer = String.valueOf(new DisplayManager().getDisplayInfo(main.getConfig().getMonitorNumber()).getNativePeer());
+            if (method == Configuration.CaptureMethod.DDUPL_DX11) {
+                String monitorNativePeer = String.valueOf(new DisplayManager().getDisplayInfo(config.getMonitorNumber()).getNativePeer());
                 description = PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_WINDOWS_HARDWARE_HANDLE_DX11)
                         .replace("{0}", monitorNativePeer);
-            } else if (main.getConfig().getCaptureMethod().equals(Configuration.CaptureMethod.DDUPL_DX12.name())) {
-                String monitorNativePeer = String.valueOf(new DisplayManager().getDisplayInfo(main.getConfig().getMonitorNumber()).getNativePeer());
+            } else if (method == Configuration.CaptureMethod.DDUPL_DX12) {
+                String monitorNativePeer = String.valueOf(new DisplayManager().getDisplayInfo(config.getMonitorNumber()).getNativePeer());
                 description = PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_WINDOWS_HARDWARE_HANDLE_DX12)
                         .replace("{0}", monitorNativePeer);
             } else {
                 description = PipelineManager.setUsbVideoPipelineParams(PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_WINDOWS_EXT_SRC))
-                        .replace("{0}", friendlyName);
+                        .replace("{0}", config.getCaptureDeviceFriendlyName());
             }
         } else if (NativeExecutor.isLinux()) {
-            if (linuxPipelineParams == null) {
+            // USB descriptions already contain the selected resolution, framerate and OpenGL scaling.
+            if (linuxPipelineParams == null || method.isUsb()) {
                 linuxPipelineParams = PipelineManager.getLinuxPipelineParams(() -> {
                     if (xdgStreamDetails == null) {
                         xdgStreamDetails = PipelineManager.getXdgStreamDetails();
@@ -439,7 +449,7 @@ public class GrabberManager {
                     return xdgStreamDetails;
                 });
             }
-            String devPath = main.getConfig().hasCaptureDevice() ? main.getConfig().getCaptureDevice().getDevPath() : "";
+            String devPath = config.hasCaptureDevice() ? config.getCaptureDevice().getDevPath() : "";
             int keepAliveTime = Math.max(1, (1000 / GStreamerGrabber.getTargetFramerate()) / 2);
             description = linuxPipelineParams
                     .replace(Constants.PIPEWIRE_KEEPALIVE, String.valueOf(keepAliveTime))
@@ -471,7 +481,7 @@ public class GrabberManager {
      * @param main current application state whose capture method may change
      */
     private void failCaptureProbe(MainSingleton main) {
-        releaseProbePipeline();
+        releaseCapturePipeline();
         captureProbeStarted = 0;
         if (!captureSelection.advance()) {
             finishCaptureSelection(main, true);
@@ -501,16 +511,16 @@ public class GrabberManager {
     }
 
     /**
-     * Stop and dispose the pipeline, bin and video sink of the current probe.
+     * Stop and dispose the pipeline, bin and video sink before replacing a capture source.
      */
-    private void releaseProbePipeline() {
+    private void releaseCapturePipeline() {
         Pipeline pipeline = GrabberSingleton.getInstance().pipe;
         GrabberSingleton.getInstance().pipe = null;
         if (pipeline != null) {
             try {
                 pipeline.stop();
             } catch (RuntimeException e) {
-                log.warn("Cannot stop failed capture probe", e);
+                log.warn("Cannot stop capture pipeline", e);
             } finally {
                 pipeline.dispose();
             }
@@ -522,7 +532,6 @@ public class GrabberManager {
         if (vc != null) {
             vc.stopFrameGeneration();
             vc.videosink.dispose();
-            vc.getElement().dispose();
             vc = null;
         }
         GStreamerGrabber.ledMatrix = null;
