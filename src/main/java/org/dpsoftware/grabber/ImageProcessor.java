@@ -34,6 +34,7 @@ import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.Enums;
 import org.dpsoftware.config.EnvConstants;
+import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.LabelKey;
 import org.dpsoftware.gui.elements.Satellite;
 import org.dpsoftware.lut.CubeLutToneMap;
@@ -610,6 +611,10 @@ public class ImageProcessor {
      * @param aspectRatio aspect ratio to use
      */
     private static void applyAspectRatio(Enums.AspectRatio aspectRatio) {
+        var testCanvas = GuiSingleton.getInstance().testCanvas;
+        if (testCanvas != null && testCanvas.isCaptureWindowVisible()) {
+            return;
+        }
         if (MainSingleton.getInstance().config.getDefaultLedMatrix().equals(aspectRatio.getBaseI18n())) {
             return;
         }
