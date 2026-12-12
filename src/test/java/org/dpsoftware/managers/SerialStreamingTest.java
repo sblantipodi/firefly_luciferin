@@ -48,8 +48,8 @@ import static org.mockito.Mockito.*;
 class SerialStreamingTest {
     private final MainSingleton main = MainSingleton.getInstance();
     private final ManagerSingleton manager = ManagerSingleton.getInstance();
-    private final SerialManager serial = new SerialManager(() -> nowNanos);
     private long nowNanos;
+    private final SerialManager serial = new SerialManager(() -> nowNanos);
     private Configuration savedConfig;
     private SerialPort savedPort;
     private OutputStream savedOutput;
