@@ -83,6 +83,7 @@ public final class WebFieldNames {
     public static final String COLOR_MODE = "colorMode";
     public static final String GAMMA = "gamma";
     public static final String WHITE_TEMPERATURE = "whiteTemperature";
+    public static final String COLOR_CORRECTION = "colorCorrection";
     public static final String BRIGHTNESS = "brightness";
     public static final String NIGHT_MODE_FROM = "nightModeFrom";
     public static final String NIGHT_MODE_TO = "nightModeTo";

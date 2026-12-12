@@ -4,6 +4,13 @@ import {state} from './set-config-state.js';
 import {fetchJson, notifyComboChange, postResponse, removeCubeLut, uploadCubeLut} from './set-config-api.js';
 import {buildForm, collectPayload, fillForm} from './set-config-core.js';
 import {
+    flushColorCorrection,
+    markColorCorrectionSaved,
+    refreshColorCorrectionPreview,
+    setColorCorrectionSaving,
+    wireColorCorrection
+} from './set-config-color-correction.js';
+import {
     applyAutoOutputDevice,
     initColorPicker,
     initializeSatellites,
@@ -22,6 +29,7 @@ import {escapeHtml, showToast, updateEditableComboOptions} from './set-config-ui
 // Saves the form, asking for confirmation only when the server requires a restart.
 async function saveForm() {
     var button = document.getElementById('saveSettings');
+    var temperature = document.getElementById('whiteTemperature');
     var payload;
     try {
         payload = collectPayload();
@@ -39,7 +47,10 @@ async function saveForm() {
         body: JSON.stringify(payload)
     };
     button.disabled = true;
+    temperature.disabled = true;
+    setColorCorrectionSaving(true);
     try {
+        await flushColorCorrection();
         var response = await fetch('setConfig?allowRestart=false', options);
         if (response.status === 409) {
             if (!confirm(state.fieldLabels['web.restartConfirm'] || 'Luciferin needs to restart to apply these settings. Proceed?')) {
@@ -53,6 +64,7 @@ async function saveForm() {
         var result = await response.json();
         if (result.config) {
             state.lastConfig = result.config;
+            markColorCorrectionSaved();
             syncMqttDiscoveryButtons();
         }
         showToast(state.fieldLabels['web.settingsSaved'] || 'Settings saved', 'bg-success text-white');
@@ -63,6 +75,8 @@ async function saveForm() {
         return false;
     } finally {
         button.disabled = false;
+        temperature.disabled = false;
+        setColorCorrectionSaving(false);
     }
 }
 
@@ -420,6 +434,7 @@ function wireSelectChangeListeners() {
                 var request = el.id === 'resamplingFactor' ? withLivePreviewRestart(change) : change();
                 request.then(function () {
                     if (el.id === 'effect') setMiscLedButton(true);
+                    if (el.id === 'colorMode') refreshColorCorrectionPreview();
                 }).catch(function (error) {
                     if (el.id === 'resamplingFactor') {
                         showToast('Unable to update live preview: ' + error.message, 'bg-danger text-white');
@@ -430,7 +445,11 @@ function wireSelectChangeListeners() {
     });
     ['brightness', 'whiteTemperature', 'audioLoopbackGain', 'desiredFramerate'].forEach(function (id) {
         document.getElementById(id).addEventListener('change', function (event) {
-            sendLiveChange(id, event.target.value).catch(function () {
+            sendLiveChange(id, event.target.value).then(function () {
+                if (id === 'brightness' || id === 'whiteTemperature') {
+                    refreshColorCorrectionPreview();
+                }
+            }).catch(function () {
             });
         });
     });
@@ -632,6 +651,7 @@ $(function () {
         audioDevicesPending = !!(data && data.audioDevicesPending);
         state.smoothingPresets = (data && data.smoothingPresets) || {};
         state.bottomRowLayouts = (data && data.bottomRowLayouts) || {};
+        state.colorCorrection = data && data.colorCorrection;
         state.fieldLabels = (data && data.labels) || {};
         buildForm();
         document.getElementById('webMcpServerEnabled').disabled = !!(data && data.headlessMode);
@@ -666,6 +686,7 @@ $(function () {
         wireSettingsLogo();
         initColorPicker();
         wireLivePreviewButton();
+        wireColorCorrection();
         wireSelectChangeListeners();
         revealSettingsPage();
         return fetchJson('getConfig', {cache: 'no-store'});

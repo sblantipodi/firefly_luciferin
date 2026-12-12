@@ -91,10 +91,6 @@
     -fx-background-color: linear-gradient(to left, #FF8000, red, #ff007b);
 }
 
-.redHueTestImageVertical .track {
-    -fx-background-color: linear-gradient(to bottom, #FF8000, red, #ff007b);
-}
-
 .yellowSaturation .track {
     -fx-background-color: linear-gradient(to right, gray, #ffff80, #ffff00);
 }
@@ -105,10 +101,6 @@
 
 .yellowHueTestImage .track {
     -fx-background-color: linear-gradient(to left, #80ff00, yellow, #ff8400);
-}
-
-.yellowHueTestImageVertical .track {
-    -fx-background-color: linear-gradient(to bottom, #80ff00, yellow, #ff8400);
 }
 
 .greenSaturation .track {
@@ -123,10 +115,6 @@
     -fx-background-color: linear-gradient(to left, #00ff80, #00ff00, #7bff00);
 }
 
-.greenHueTestImageVertical .track {
-    -fx-background-color: linear-gradient(to bottom, #00ff80, #00ff00, #7bff00);
-}
-
 .cyanSaturation .track {
     -fx-background-color: linear-gradient(to right, gray, #80ffff, #00ffff);
 }
@@ -137,10 +125,6 @@
 
 .cyanHueTestImage .track {
     -fx-background-color: linear-gradient(to left, #007fff, #00ffff, #00ff84);
-}
-
-.cyanHueTestImageVertical .track {
-    -fx-background-color: linear-gradient(to bottom, #007fff, #00ffff, #00ff84);
 }
 
 .blueSaturation .track {
@@ -155,10 +139,6 @@
     -fx-background-color: linear-gradient(to left, #7f00ff, blue, #007bff);
 }
 
-.blueHueTestImageVertical .track {
-    -fx-background-color: linear-gradient(to bottom, #7f00ff, blue, #007bff);
-}
-
 .magentaSaturation .track {
     -fx-background-color: linear-gradient(to right, gray, #ff7fff, #ff00ff);
 }
@@ -171,10 +151,6 @@
     -fx-background-color: linear-gradient(to left, #ff0080, magenta, #8400ff);
 }
 
-.magentaHueTestImageVertical .track {
-    -fx-background-color: linear-gradient(to bottom, #ff0080, magenta, #8400ff);
-}
-
 .saturation .track {
     -fx-background-color: linear-gradient(to right, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.5), #ffffff);
 }
@@ -183,16 +159,12 @@
     -fx-background-color: linear-gradient(to right, black, white);
 }
 
-.masterHueTestImage .track {
-    -fx-background-color: linear-gradient(to bottom, grey, grey);
+.sampleHue .track {
+    -fx-background-color: linear-gradient(to top, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
 }
 
 .greyBar .track {
     -fx-background-color: linear-gradient(to right, black, white);
-}
-
-.greyHueBar .track {
-    -fx-background-color: linear-gradient(to top, black, white);
 }
 
 .root {
@@ -221,6 +193,18 @@
     -fx-border-style: solid;
     -fx-border-width: 6;
     -fx-border-color: #d9d9d9;
+}
+
+.white-balance-panel {
+    -fx-background-color: ladder(-fx-base, rgba(255, 255, 255, 0.04) 49%, rgba(0, 0, 0, 0.025) 51%);
+    -fx-background-radius: 6;
+    -fx-border-color: ladder(-fx-base, rgba(255, 255, 255, 0.19) 49%, rgba(0, 0, 0, 0.17) 51%);
+    -fx-border-radius: 6;
+    -fx-padding: 7 11 7 11;
+}
+
+.white-balance-title {
+    -fx-font-weight: bold;
 }
 
 .dialoglabel {

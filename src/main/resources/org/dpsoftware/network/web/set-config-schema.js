@@ -98,11 +98,16 @@ export const sections = [
             {id: 'colorMode', type: 'select'},
             {id: 'gamma', type: 'select', numeric: true},
             {id: 'audioLoopbackGain', type: 'range', numeric: true, min: -5, max: 5, step: '0.1'},
-            {id: 'whiteTemperature', type: 'range', numeric: true, min: 2000, max: 11000, step: '50'},
+            {id: 'whiteTemperature', type: 'range', numeric: true},
             {id: 'brightness', type: 'range', numeric: true, min: 0, max: 100, step: '1'},
             {id: 'desiredFramerate', type: 'combo'},
         ],
         subAccordions: [
+            {
+                id: 'colorCorr', fields: [
+                    {id: 'colorCorrection', type: 'colorCorrection'}
+                ]
+            },
             {
                 id: 'gamma', fields: [
                     {id: 'enableAutomaticGamma', type: 'checkbox', numeric: false},

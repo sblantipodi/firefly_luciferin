@@ -24,6 +24,8 @@ package org.dpsoftware.network.web;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Enums;
+import org.dpsoftware.config.WhiteBalance;
+import org.dpsoftware.gui.controllers.options.ColorCorrectionOptions;
 import org.dpsoftware.utilities.CaptureDeviceUtilities;
 import org.dpsoftware.utilities.CommonUtility;
 import org.junit.jupiter.api.Test;
@@ -46,6 +48,56 @@ class ConfigurationPayloadTest {
         config.setBottomRightLed(6);
         config.setGroupBy(2);
         return config;
+    }
+
+    /**
+     * Checks that only the supplied correction sliders change and that the web form reads them back in slider units.
+     *
+     * @throws IOException if the profile cannot be decoded
+     */
+    @Test
+    void savesPartialColorCorrectionAndUsesTheDesktopUnits() throws IOException {
+        Configuration saved = savedConfig();
+        saved.getHueMap().put(Enums.ColorEnum.RED, ColorCorrectionOptions.storedHsl(8, 0.3, 0));
+        saved.getHueMap().put(Enums.ColorEnum.MASTER, ColorCorrectionOptions.storedHsl(0, -0.2, 0));
+        saved.getHueMap().put(Enums.ColorEnum.GREY, ColorCorrectionOptions.storedHsl(0, 0, 0.4));
+        saved.setWhiteBalance(new WhiteBalance(100, 96, 93));
+        ObjectNode payload = CommonUtility.JSON_MAPPER.createObjectNode();
+        payload.putObject(WebFieldNames.COLOR_CORRECTION).put("RED.lightness", 1.2).put("red", 92);
+
+        Configuration updated = ConfigurationPayload.apply(payload, saved);
+
+        var red = updated.getHueMap().get(Enums.ColorEnum.RED);
+        assertEquals(8.0f, red.getHue());
+        assertEquals(0.3f, red.getSaturation());
+        assertEquals(0.3f, red.getLightness());
+        assertEquals(new WhiteBalance(92, 96, 93), updated.getWhiteBalance());
+        assertEquals(0.0f, saved.getHueMap().get(Enums.ColorEnum.RED).getLightness());
+        var controls = ConfigurationPayload.toWebConfig(updated).path(WebFieldNames.COLOR_CORRECTION);
+        assertEquals(1.2f, controls.path("RED.lightness").floatValue());
+        assertEquals(92, controls.path("red").asInt());
+        assertEquals(-0.2f, updated.getHueMap().get(Enums.ColorEnum.MASTER).getSaturation());
+        assertEquals(0.1f, updated.getHueMap().get(Enums.ColorEnum.GREY).getLightness());
+        assertFalse(controls.has("MASTER.saturation"));
+        assertFalse(controls.has("GREY.lightness"));
+        assertEquals(new WhiteBalance(92, 96, 93),
+                ConfigurationPayload.apply(CommonUtility.JSON_MAPPER.createObjectNode(), updated).getWhiteBalance());
+    }
+
+    /**
+     * Checks that invalid calibration edits cannot partially modify a running profile.
+     */
+    @Test
+    void rejectsUnsupportedOrOutOfRangeColorCorrectionBeforeApplyingAnyEdits() {
+        Configuration config = savedConfig();
+        ObjectNode controls = CommonUtility.JSON_MAPPER.createObjectNode().put("RED.hue", 16);
+        assertThrows(IllegalArgumentException.class, () -> ColorCorrectionPayload.apply(config, controls.put("green", 101)));
+        controls.remove("green");
+        assertThrows(IllegalArgumentException.class, () -> ColorCorrectionPayload.apply(config, controls.put("MASTER.saturation", 0.5)));
+        controls.remove("MASTER.saturation");
+        assertThrows(IllegalArgumentException.class, () -> ColorCorrectionPayload.apply(config, controls.put("GREY.lightness", 1)));
+        assertEquals(0.0f, config.getHueMap().get(Enums.ColorEnum.RED).getHue());
+        assertEquals(WhiteBalance.NEUTRAL, config.getWhiteBalance());
     }
 
     @Test

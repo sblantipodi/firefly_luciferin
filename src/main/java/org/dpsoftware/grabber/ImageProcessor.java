@@ -166,8 +166,8 @@ public class ImageProcessor {
 
     /**
      * Float-based color correction pipeline that avoids intermediate quantization.
-     * Computes the average from raw channel sums, applies HSL corrections, gamma, luminosity threshold,
-     * night light, and brightness limiter all in floating-point. Converts to 8-bit only at the end.
+     * Computes the average from raw channel sums and applies HSL corrections, gamma, luminosity threshold,
+     * and night light in floating point. The returned color is converted to 8-bit later in the capture pipeline.
      *
      * @param r          sum of red channel values
      * @param g          sum of green channel values
@@ -185,6 +185,7 @@ public class ImageProcessor {
      * Capture-loop variant that keeps one LUT snapshot per frame and reuses a caller-owned RGB buffer.
      * The scratch array must have three elements when the LUT is enabled and must not be shared by
      * concurrent callers. Returned colors do not retain the scratch array.
+     * Peak brightness is checked against the effective brightness when the frame is sent.
      */
     static ColorFloat correctColors(int r, int g, int b, int pickNumber, boolean active,
                                     CubeLutToneMap.ToneMapper mapper, float[] lutOutput) {
@@ -220,15 +221,6 @@ public class ImageProcessor {
                 case 1 -> removeBlueAndMakeItWarm(adjusted, 0.15f, 0.35f, 0.0f);
                 default -> adjusted;
             };
-        }
-        // Brightness limiter to limit strobo effect
-        if (MainSingleton.getInstance().config.getBrightnessLimiter() != 1.0F) {
-            float[] hsl = ColorUtilities.RGBtoHSLFloat(adjusted.r(), adjusted.g(), adjusted.b());
-            if (hsl[2] >= MainSingleton.getInstance().config.getBrightnessLimiter()) {
-                hsl[2] = MainSingleton.getInstance().config.getBrightnessLimiter();
-            }
-            float[] rgb = ColorUtilities.HSLtoRGBFloat(hsl[0], hsl[1], hsl[2]);
-            adjusted = new ColorFloat(rgb[0], rgb[1], rgb[2]);
         }
         if (!active) adjusted = ColorFloat.BLACK;
         return adjusted;
@@ -303,12 +295,10 @@ public class ImageProcessor {
     }
 
     /**
-     * Hue/Saturation/Lightness management operating on floats.
-     * Applies per-channel HSL corrections and neighboring color interpolation,
-     * returning a ColorFloat to avoid intermediate quantization.
+     * Applies HSL corrections and interpolates neighboring sectors before wrapping the hue on the color wheel.
      *
-     * @param color the color to adjust (components in 0..255 float range)
-     * @return corrected color as ColorFloat
+     * @param color RGB color with floating-point components on the 0 to 255 scale
+     * @return corrected RGB color without intermediate integer quantization
      */
     static ColorFloat manageColorsFloat(ColorFloat color) {
         float[] hsl = ColorUtilities.RGBtoHSLFloat(color.r(), color.g(), color.b());
@@ -349,12 +339,8 @@ public class ImageProcessor {
             log.error("HSV color out of range, this may cause flickering.");
         }
         if (hslCorrectedColor.getSaturation() != null || hslCorrectedColor.getLightness() != null || hslCorrectedColor.getHue() != 0) {
-            float hueToUse = hslColor.getHue() + hslCorrectedColor.getHue();
-            if (hueToUse < 0.0F) {
-                hueToUse = 1.0F + hueToUse;
-            }
             float[] result = ColorUtilities.HSLtoRGBFloat(
-                    hueToUse,
+                    correctedHue(hslColor, hslCorrectedColor),
                     hslCorrectedColor.getSaturation() != null ? hslCorrectedColor.getSaturation() : hslColor.getSaturation(),
                     hslCorrectedColor.getLightness() != null ? hslCorrectedColor.getLightness() : hslColor.getLightness()
             );
@@ -512,24 +498,40 @@ public class ImageProcessor {
     }
 
     /**
-     * Adjust white balance via Firefly Luciferin. This method kicks in when screen capture is active.
-     * When screen capture is not active white balance is done via the Glow Worm Luciferin firmware.
+     * Applies the configured color temperature to the captured LED colors in place.
      *
-     * @param leds to adjust
+     * @param leds frame of floating-point RGB colors whose entries receive the temperature correction
      */
     public static void adjustStripWhiteBalance(ColorFloat[] leds) {
-        int tempOffset = MainSingleton.getInstance().config.getWhiteTemperature();
-        if (tempOffset != 65) {
-            if (tempOffset < 65) {
-                tempOffset = 65 - tempOffset;
-            } else {
-                tempOffset = -(tempOffset - 65);
-            }
-            tempOffset = tempOffset * 20;
+        int whiteTemperature = MainSingleton.getInstance().config.getWhiteTemperature();
+        if (whiteTemperature != Constants.DEFAULT_WHITE_TEMP) {
+            int tempOffset = whiteTemperatureOffset(whiteTemperature);
             for (int i = 0; i < leds.length; i++) {
                 leds[i] = adjustWhiteBalance(leds[i], tempOffset);
             }
         }
+    }
+
+    /**
+     * Applies the capture pipeline's color temperature to a calibration sample.
+     *
+     * @param color            sample RGB components on the 0 to 255 scale
+     * @param whiteTemperature configured temperature in hundreds of kelvin, with 65 representing 6500 K
+     * @return the sample at the neutral temperature or the temperature-adjusted color otherwise
+     */
+    public static ColorFloat applyWhiteTemperature(ColorFloat color, int whiteTemperature) {
+        return whiteTemperature == Constants.DEFAULT_WHITE_TEMP
+                ? color : adjustWhiteBalance(color, whiteTemperatureOffset(whiteTemperature));
+    }
+
+    /**
+     * Converts a configured color temperature to the offset used by the capture pipeline.
+     *
+     * @param whiteTemperature configured temperature in hundreds of kelvin
+     * @return signed correction offset, with positive values warming the color and negative values cooling it
+     */
+    private static int whiteTemperatureOffset(int whiteTemperature) {
+        return (Constants.DEFAULT_WHITE_TEMP - whiteTemperature) * 20;
     }
 
     /**
@@ -719,10 +721,10 @@ public class ImageProcessor {
     }
 
     /**
-     * Hue Saturation and Lightness management
+     * Applies the current HSL correction to a preview color, including hue wrapping across red.
      *
-     * @param color color to manage
-     * @return RGB integer, needs bit shifting
+     * @param color original RGB sample with components on the 0 to 255 scale
+     * @return corrected RGB color with 8-bit components
      */
     @SuppressWarnings("all")
     public static Color manageColors(Color color) {
@@ -768,14 +770,23 @@ public class ImageProcessor {
             log.error("HSV color out of range, this may cause flickering.");
         }
         if (hslCorrectedColor.getSaturation() != null || hslCorrectedColor.getLightness() != null || hslCorrectedColor.getHue() != 0) {
-            float hueToUse = hslColor.getHue() + hslCorrectedColor.getHue();
-            if (hueToUse < 0.0F) {
-                hueToUse = 1.0F + hueToUse; // hueToUse is a negative value, I add it to subtract to hueToUse
-            }
-            return ColorUtilities.HSLtoRGB(hueToUse, hslCorrectedColor.getSaturation() != null ? hslCorrectedColor.getSaturation() : hslColor.getSaturation(),
+            return ColorUtilities.HSLtoRGB(correctedHue(hslColor, hslCorrectedColor),
+                    hslCorrectedColor.getSaturation() != null ? hslCorrectedColor.getSaturation() : hslColor.getSaturation(),
                     hslCorrectedColor.getLightness() != null ? hslCorrectedColor.getLightness() : hslColor.getLightness());
         }
         return color;
+    }
+
+    /**
+     * Applies the hue shift and wraps across red in either direction.
+     *
+     * @param color      original HSL color with hue expressed as a fraction of a turn
+     * @param correction HSL adjustment with the hue shift expressed as a fraction of a turn
+     * @return shifted hue in the range [0, 1)
+     */
+    private static float correctedHue(HSLColor color, HSLColor correction) {
+        float hue = color.getHue() + correction.getHue();
+        return hue - (float) Math.floor(hue);
     }
 
     /**

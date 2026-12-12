@@ -286,7 +286,14 @@ public class Constants {
     public static final int TITLE_BAR_HEIGHT = 35;
     public static final int DBL_CLK_DELAY = 350;
     public static final String ACTIVATE_EVENT = "activate";
+    /**
+     * Size of the serial prefix, device settings, and checksum, in bytes.
+     */
     public static final int SERIAL_PARAMS = 26;
+    /**
+     * Maximum RLE entries per frame accepted by Glow Worm over USB and UDP.
+     */
+    public static final int MAX_RLE_ENTRIES = 250;
     public static final String STOP_STR = "STOP";
     public static final String EXIT = "exit";
     public static final String GITHUB_CHANGELOG = "https://sblantipodi.github.io/firefly_luciferin";
@@ -449,8 +456,15 @@ public class Constants {
     public static final String UDP_PONG = "PONG";
     public static final int DEFAULT_UDP_TRAFFIC_CLASS = 160;
     public static final int UDP_CHUNK_SIZE = 140; // this value must match with the one in Glow Worm Luciferin firmware
+    /** Maximum color payload, including one comma per signed decimal RGB value. */
     public static final int SAFE_PACKET_SIZE = UDP_CHUNK_SIZE * 10;
-    public static final int UDP_MAX_BUFFER_SIZE = SAFE_PACKET_SIZE + 50; // this value must match with the one in Glow Worm Luciferin firmware, less one
+    /**
+     * Full datagram limit including headers and any inline map. Glow Worm reserves one more byte for NUL.
+     */
+    public static final int UDP_MAX_BUFFER_SIZE = SAFE_PACKET_SIZE + 50;
+    public static final int UDP_MAX_RLE_ENTRIES = MAX_RLE_ENTRIES;
+    /** Requested socket send buffer in bytes, sized for a separate RLE map and seven color chunks. */
+    public static final int UDP_SEND_BUFFER_SIZE = 8 * UDP_MAX_BUFFER_SIZE;
     public static final int UDP_MICROCONTROLLER_REST_TIME = 0;
     // Audio
     public static final String WASAPI = "WASAPI";
@@ -485,15 +499,6 @@ public class Constants {
     public static final String CSS_LIGHT = "LIGHT";
     public static final String BASE_CSS = "css/base-theme.css";
     public static final String CSS_STYLE_RED_BUTTON = "redButton";
-    public static final String CSS_STYLE_MASTER_HUE = "masterHueTestImage";
-    public static final String CSS_STYLE_GREY_HUE_VERTICAL = "greyHueBar";
-    public static final String CSS_STYLE_RED_HUE_VERTICAL = "redHueTestImageVertical";
-    public static final String CSS_STYLE_YELLOW_HUE_VERTICAL = "yellowHueTestImageVertical";
-    public static final String CSS_STYLE_GREEN_HUE_VERTICAL = "greenHueTestImageVertical";
-    public static final String CSS_STYLE_CYAN_HUE_VERTICAL = "cyanHueTestImageVertical";
-    public static final String CSS_STYLE_BLUE_HUE_VERTICAL = "blueHueTestImageVertical";
-    public static final String CSS_STYLE_MAGENTA_HUE_VERTICAL = "magentaHueTestImageVertical";
-    public static final String CSS_STYLE_SLIDER = "slider";
     public static final String CSS_STYLE_UNDERLINE = "underline";
     public static final String CSS_STYLE_REDTEXT = "redText";
     public static final String CSS_STYLE_YELLOWTEXT = "yellowText";
