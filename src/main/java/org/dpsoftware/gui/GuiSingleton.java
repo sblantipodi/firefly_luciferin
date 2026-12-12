@@ -53,7 +53,7 @@ public class GuiSingleton {
     }
 
     public JPopupMenu popupMenu;
-    public float hueTestImageValue = 0.0F;
+    public int testImageSliderValue;
     public Color selectedChannel = Color.BLACK;
     public ObservableList<GlowWormDevice> deviceTableData = FXCollections.observableArrayList();
     public ObservableList<GlowWormDevice> deviceTableDataTemp = FXCollections.observableArrayList();

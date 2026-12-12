@@ -160,7 +160,9 @@
 }
 
 .sampleHue .track {
-    -fx-background-color: linear-gradient(to top, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+    /* Sample positions 0–360 cover the hue wheel, 361–461 cover black to white. */
+    -fx-background-color: linear-gradient(to top, #ff0000 0%, #ffff00 13.02%, #00ff00 26.03%,
+    #00ffff 39.05%, #0000ff 52.06%, #ff00ff 65.08%, #ff0000 78.09%, black 78.31%, white 100%);
 }
 
 .greyBar .track {

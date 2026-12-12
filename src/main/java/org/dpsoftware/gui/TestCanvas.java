@@ -323,8 +323,10 @@ public class TestCanvas {
      * @param scaleRatio      aspect ratio of the current monitor
      * @param saturationToUse use full or half saturation, this is influenced by the combo box
      * @param numbersList     list of numbers to draw
+     * @param sample          uniform test color, or null for the LED layout pattern
      */
-    private void drawTiles(Configuration conf, LinkedHashMap<Integer, LEDCoordinate> ledMatrix, int scaleRatio, float saturationToUse, List<Integer> numbersList) {
+    private void drawTiles(Configuration conf, LinkedHashMap<Integer, LEDCoordinate> ledMatrix, int scaleRatio,
+                           float saturationToUse, List<Integer> numbersList, Color sample) {
         Font originalFont = gc.getFont(); // salva il font originale
         ledMatrix.forEach((key, coordinate) -> {
             if (!coordinate.isGroupedLed()) {
@@ -338,7 +340,7 @@ public class TestCanvas {
                 if (key > 3) {
                     while (colorToUse > 3) colorToUse -= 3;
                 }
-                int taleBorder = drawTile(conf, saturationToUse, numbersList, ledNumWithOffset, x, y, width, height, colorToUse, coordinate);
+                int taleBorder = drawTile(conf, saturationToUse, numbersList, ledNumWithOffset, x, y, width, height, colorToUse, coordinate, sample);
                 // draw LED rectangle
                 gc.fillRect(x + taleBorder, y + taleBorder, width - taleBorder, height - taleBorder);
                 // draw LED num
@@ -524,10 +526,11 @@ public class TestCanvas {
      * @param height           tile height in canvas pixels
      * @param colorToUse       color index for the red, green, and blue test pattern
      * @param coordinate       LED layout entry whose active flag determines whether to fill the tile or draw its outline
+     * @param sample           uniform test color, or null for the LED layout pattern
      * @return tile border width in pixels
      */
     private int drawTile(Configuration conf, float saturationToUse, List<Integer> numbersList, int ledNumWithOffset,
-                         int x, int y, int width, int height, int colorToUse, LEDCoordinate coordinate) {
+                         int x, int y, int width, int height, int colorToUse, LEDCoordinate coordinate, Color sample) {
         int taleBorder = LEDCoordinate.calculateTaleBorder(conf.getScreenResX());
         gc.setFill(Color.BLACK);
         gc.fillRect(x + taleBorder, y + taleBorder, width - taleBorder, height - taleBorder);
@@ -538,7 +541,7 @@ public class TestCanvas {
             gc.strokeRect(x + taleBorder, y + taleBorder, width - taleBorder, height - taleBorder);
         } else {
             // active tile -> use normal colors
-            if (GuiSingleton.getInstance().selectedChannel.equals(java.awt.Color.BLACK)) {
+            if (sample == null) {
                 if (ledNumWithOffset == numbersList.getFirst() || ledNumWithOffset == numbersList.getLast()) {
                     if (MainSingleton.getInstance().config.isMultiScreenSingleDevice() && MainSingleton.getInstance().whoAmI == 2) {
                         gc.setFill(new Color(0.0, 1.0, 0.8, 1.0));
@@ -565,13 +568,8 @@ public class TestCanvas {
                     );
                     gc.setFill(javafxRainbowColor);
                 }
-            } else if (GuiSingleton.getInstance().selectedChannel.equals(java.awt.Color.WHITE)) {
-                gc.setFill(new Color(1.0F, 1.0F, 1.0F, saturationToUse));
             } else {
-                boolean gray = java.awt.Color.GRAY.equals(GuiSingleton.getInstance().selectedChannel);
-                java.awt.Color sample = ColorCorrectionOptions.sampleColor(false, gray, GuiSingleton.getInstance().hueTestImageValue, saturationToUse);
-                gc.setFill(gray && java.awt.Color.BLACK.equals(sample) ? new Color(0.03, 0.03, 0.03, 1)
-                        : Color.rgb(sample.getRed(), sample.getGreen(), sample.getBlue()));
+                gc.setFill(sample);
             }
             drawFirstAndLastLed(numbersList, ledNumWithOffset);
         }
@@ -774,19 +772,16 @@ public class TestCanvas {
      *
      * @param conf            configuration supplying the monitor resolution for the label position
      * @param scaleRatio      monitor scaling percentage used to convert screen pixels to canvas coordinates
-     * @param saturationToUse selected sample saturation fraction, used as the base lightness for gray
+     * @param hslBefore       original RGB sample, or null for the LED layout pattern
      */
-    private void drawBeforeAfterText(Configuration conf, int scaleRatio, float saturationToUse) {
+    private void drawBeforeAfterText(Configuration conf, int scaleRatio, java.awt.Color hslBefore) {
         int textPos = itemsPositionY + imageHeight + Constants.FIREFLY_LUCIFERIN_FONT_SIZE + Constants.BEFORE_AFTER_TEXT_MARGIN;
-        if (!GuiSingleton.getInstance().selectedChannel.equals(java.awt.Color.BLACK)) {
+        if (hslBefore != null) {
             var ta = gc.getTextAlign();
             gc.setTextAlign(TextAlignment.CENTER);
             Effect glow = new Glow(1.0);
             gc.setEffect(glow);
-            java.awt.Color channel = GuiSingleton.getInstance().selectedChannel;
-            java.awt.Color hslBefore = ColorCorrectionOptions.sampleColor(java.awt.Color.WHITE.equals(channel),
-                    java.awt.Color.GRAY.equals(channel), GuiSingleton.getInstance().hueTestImageValue, saturationToUse);
-            gc.setFill(new Color(hslBefore.getRed() / 255F, hslBefore.getGreen() / 255F, hslBefore.getBlue() / 255F, 1));
+            gc.setFill(sampleTextColor(hslBefore));
             gc.fillText(CommonUtility.getWord(LabelKey.TC_BEFORE_TEXT).replace("{0}", String.valueOf(hslBefore.getRed())).replace("{1}", String.valueOf(hslBefore.getGreen())).replace("{2}", String.valueOf(hslBefore.getBlue())), scaleDownResolution((conf.getScreenResX() / 2), scaleRatio), textPos);
             java.awt.Color hslAfter = ImageProcessor.manageColors(hslBefore);
             ColorRGBW colorRGBW = ColorUtilities.calculateRgbMode(hslAfter.getRed(), hslAfter.getGreen(), hslAfter.getBlue());
@@ -794,6 +789,14 @@ public class TestCanvas {
             gc.setTextAlign(ta);
             gc.setEffect(null);
         }
+    }
+
+    /**
+     * Keeps the RGB readouts legible on the black canvas even for near-black samples.
+     */
+    private Color sampleTextColor(java.awt.Color sample) {
+        Color color = Color.rgb(sample.getRed(), sample.getGreen(), sample.getBlue());
+        return color.getBrightness() < 0.3 ? Color.LIGHTGRAY : color;
     }
 
     /**
@@ -806,7 +809,7 @@ public class TestCanvas {
      */
     private void drawAfterText(Configuration conf, int scaleRatio, int textPos, ColorRGBW colorRGBW) {
         java.awt.Color preview = ColorUtilities.rgbPreview(colorRGBW);
-        gc.setFill(Color.rgb(preview.getRed(), preview.getGreen(), preview.getBlue()));
+        gc.setFill(sampleTextColor(preview));
         int mode = MainSingleton.getInstance().config.getColorMode();
         String afterString = CommonUtility.getWord(mode >= 2 && mode <= 4 ? LabelKey.TC_AFTER_TEXT_RGBW : LabelKey.TC_AFTER_TEXT);
         afterString = afterString.replace("{0}", String.valueOf(colorRGBW.getRed()));
@@ -891,10 +894,14 @@ public class TestCanvas {
             }
         });
         Collections.sort(numbersList);
-        drawTiles(conf, ledMatrix, scaleRatio, saturationToUse, numbersList);
+        GuiSingleton gui = GuiSingleton.getInstance();
+        java.awt.Color sample = java.awt.Color.BLACK.equals(gui.selectedChannel) ? null
+                : ColorCorrectionOptions.sliderSampleColor(gui.testImageSliderValue, saturationToUse);
+        Color tileColor = sample == null ? null : Color.rgb(sample.getRed(), sample.getGreen(), sample.getBlue());
+        drawTiles(conf, ledMatrix, scaleRatio, saturationToUse, numbersList, tileColor);
         interactionHandler.enableDragging(conf, ledMatrix, saturation);
         MainSingleton.getInstance().config.getLedMatrix().get(MainSingleton.getInstance().config.getDefaultLedMatrix()).putAll(ledMatrix);
-        drawBeforeAfterText(conf, scaleRatio, saturationToUse);
+        drawBeforeAfterText(conf, scaleRatio, sample);
         if (tooltipVisible) {
             drawTooltip(gc);
         }

@@ -20,6 +20,10 @@ public final class ColorCorrectionOptions {
     public static final List<Enums.ColorEnum> HUES = List.of(Enums.ColorEnum.RED, Enums.ColorEnum.YELLOW,
             Enums.ColorEnum.GREEN, Enums.ColorEnum.CYAN, Enums.ColorEnum.BLUE, Enums.ColorEnum.MAGENTA);
     public static final Range SAMPLE_HUE = new Range(0, Constants.DEGREE_360, 1, 0);
+    // The desktop slider keeps both red endpoints and appends 0–100% lightness above 360°.
+    public static final int SAMPLE_GRAY_START = (int) SAMPLE_HUE.max() + 1;
+    public static final Range SAMPLE_SLIDER = new Range(SAMPLE_HUE.min(), SAMPLE_GRAY_START + 100,
+            SAMPLE_HUE.step(), SAMPLE_HUE.neutral());
     public static final Range HUE = new Range(-30, 30, 2, 0);
     public static final Range SATURATION = new Range(-1, 1, 0.1, 0);
     public static final Range LIGHTNESS = new Range(-2, 2, 0.2, 0);
@@ -112,6 +116,47 @@ public final class ColorCorrectionOptions {
             case 5 -> 0.99F;
             default -> 1.0F;
         };
+    }
+
+    /**
+     * Formats a desktop sample as a hue angle or a grayscale lightness percentage.
+     *
+     * @param position integer position on the test slider
+     * @return value with its degree or percent suffix
+     */
+    public static String sampleLabel(int position) {
+        return position < SAMPLE_GRAY_START ? position + "°" : (position - SAMPLE_GRAY_START) + "%";
+    }
+
+    /**
+     * Identifies the calibration row for a desktop sample. Black belongs to the gray row,
+     * since the black channel marker is reserved for the LED layout.
+     *
+     * @param position integer position on the test slider
+     * @return reference color of the selected calibration row
+     */
+    public static Color sampleChannel(int position) {
+        if (position >= SAMPLE_GRAY_START) {
+            return position == SAMPLE_SLIDER.max() ? Color.WHITE : Color.GRAY;
+        }
+        Enums.ColorEnum channel = HUES.stream()
+                .filter(color -> position >= color.getMin() && position < color.getMax())
+                .findFirst().orElse(Enums.ColorEnum.RED);
+        return sampleColor(false, false, channel.getVal(), 1.0F);
+    }
+
+    /**
+     * Converts the slider position to the RGB sample displayed before calibration.
+     *
+     * @param position   integer position on the test slider
+     * @param saturation saturation preset applied only to chromatic samples
+     * @return reference color for the test tiles and RGB readouts
+     */
+    public static Color sliderSampleColor(int position, float saturation) {
+        if (position >= SAMPLE_GRAY_START) {
+            return sampleColor(false, true, 0, (position - SAMPLE_GRAY_START) / 100.0F);
+        }
+        return sampleColor(false, false, position, saturation);
     }
 
     /**

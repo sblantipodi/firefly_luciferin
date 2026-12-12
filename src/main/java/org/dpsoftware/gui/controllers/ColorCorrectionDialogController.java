@@ -77,7 +77,7 @@ public class ColorCorrectionDialogController {
     public Slider hueMonitorSlider;
     @FXML
     private Label hueMonitorValue;
-    private boolean settingPreviewHue;
+    private boolean settingPreviewSample;
     @FXML
     public Slider greyChannel;
     @FXML
@@ -162,9 +162,10 @@ public class ColorCorrectionDialogController {
     @FXML
     protected void initialize() {
         configureSliderRange(ColorCorrectionOptions.HUE, redHue, yellowHue, greenHue, cyanHue, blueHue, magentaHue);
-        configureSliderRange(ColorCorrectionOptions.SAMPLE_HUE, hueMonitorSlider);
-        hueMonitorSlider.setBlockIncrement(ColorCorrectionOptions.SAMPLE_HUE.step());
-        hueMonitorValue.textProperty().bind(hueMonitorSlider.valueProperty().asString("%.0f°"));
+        configureSliderRange(ColorCorrectionOptions.SAMPLE_SLIDER, hueMonitorSlider);
+        hueMonitorSlider.setBlockIncrement(ColorCorrectionOptions.SAMPLE_SLIDER.step());
+        hueMonitorValue.textProperty().bind(hueMonitorSlider.valueProperty()
+                .map(value -> ColorCorrectionOptions.sampleLabel((int) Math.round(value.doubleValue()))));
         configureSliderRange(ColorCorrectionOptions.SATURATION, redSaturation, yellowSaturation, greenSaturation,
                 cyanSaturation, blueSaturation, magentaSaturation, saturation);
         configureSliderRange(ColorCorrectionOptions.LIGHTNESS, redLightness, yellowLightness, greenLightness,
@@ -176,8 +177,8 @@ public class ColorCorrectionDialogController {
             initListeners(redSaturation, yellowSaturation, greenSaturation, cyanSaturation, blueSaturation, magentaSaturation, saturation);
             initListeners(redLightness, yellowLightness, greenLightness, cyanLightness, blueLightness, magentaLightness, saturationLightness);
             initListeners(redHue, yellowHue, greenHue, cyanHue, blueHue, magentaHue, null);
-            hueMonitorSlider.valueProperty().addListener((_, _, _) -> updateHuePreview());
-            hueMonitorSlider.setOnMouseReleased(_ -> updateHuePreview());
+            hueMonitorSlider.valueProperty().addListener((_, _, _) -> updateSamplePreview());
+            hueMonitorSlider.setOnMouseReleased(_ -> updateSamplePreview());
             whiteTemp.addEventFilter(KeyEvent.KEY_RELEASED, event -> {
                 if ((event.getCode() == KeyCode.RIGHT || event.getCode() == KeyCode.LEFT) && whiteTemp.isFocused()) {
                     setWhiteTemperature();
@@ -189,7 +190,7 @@ public class ColorCorrectionDialogController {
             initWhiteBalanceControls();
             applyLabelClass(masterLabel, Constants.CSS_CLASS_LABEL);
             GuiSingleton.getInstance().selectedChannel = Color.BLACK;
-            setPreviewHue((float) ColorCorrectionOptions.SAMPLE_HUE.neutral());
+            setPreviewSample(ColorCorrectionOptions.SAMPLE_SLIDER.neutral());
             whiteGreyLabel.getStyleClass().add(Constants.CSS_SMALL_LINE_SPACING);
             String saturationLabel = CommonUtility.getWord(LabelKey.TC_FULL_SATURATION);
             for (String preset : ColorCorrectionOptions.SAMPLE_SATURATIONS) {
@@ -211,7 +212,7 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Configures the bounds and tick interval for desktop sliders that share a web control range.
+     * Configures the bounds and tick interval for the specified calibration sliders.
      *
      * @param range limits and increment of the calibration control
      * @param sliders desktop controls that use the shared range
@@ -225,46 +226,43 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Uses the slider's absolute angle to draw a chromatic sample and highlight its HSL row.
+     * Draws the selected hue or gray level and highlights its calibration row.
      */
-    private void updateHuePreview() {
-        if (settingPreviewHue) {
+    private void updateSamplePreview() {
+        if (settingPreviewSample) {
             return;
         }
-        float hue = Math.round(hueMonitorSlider.getValue());
-        Enums.ColorEnum channel = ColorCorrectionOptions.HUES.stream()
-                .filter(color -> hue >= color.getMin() && hue < color.getMax())
-                .findFirst().orElse(Enums.ColorEnum.RED);
-        Color reference = ColorCorrectionOptions.sampleColor(false, false, channel.getVal(), 1.0F);
+        int position = (int) Math.round(hueMonitorSlider.getValue());
+        Color reference = ColorCorrectionOptions.sampleChannel(position);
         GuiSingleton gui = GuiSingleton.getInstance();
-        if (gui.hueTestImageValue == hue && reference.equals(gui.selectedChannel)) {
+        if (gui.testImageSliderValue == position && reference.equals(gui.selectedChannel)) {
             return;
         }
-        gui.hueTestImageValue = hue;
+        gui.testImageSliderValue = position;
         showPreview(reference);
     }
 
     /**
      * Positions the test slider for a programmatically selected reference without redrawing the canvas.
      *
-     * @param hue absolute hue angle in degrees
+     * @param position hue or grayscale position on the test slider
      */
-    private void setPreviewHue(float hue) {
-        GuiSingleton.getInstance().hueTestImageValue = hue;
-        settingPreviewHue = true;
-        hueMonitorSlider.setValue(hue);
-        settingPreviewHue = false;
+    private void setPreviewSample(double position) {
+        GuiSingleton.getInstance().testImageSliderValue = (int) position;
+        settingPreviewSample = true;
+        hueMonitorSlider.setValue(position);
+        settingPreviewSample = false;
     }
 
     /**
-     * Selects the center hue of a new color row while preserving the sample when editing the same row.
+     * Selects a new row's reference while preserving the current sample when editing the same row.
      *
-     * @param channel HSL color row selected by the user
+     * @param position default slider position for the selected row
      */
-    private void showChromaticPreview(Enums.ColorEnum channel) {
-        Color reference = ColorCorrectionOptions.sampleColor(false, false, channel.getVal(), 1.0F);
+    private void showChannelPreview(double position) {
+        Color reference = ColorCorrectionOptions.sampleChannel((int) position);
         if (!reference.equals(GuiSingleton.getInstance().selectedChannel)) {
-            setPreviewHue(channel.getVal());
+            setPreviewSample(position);
         }
         showPreview(reference);
     }
@@ -277,6 +275,12 @@ public class ColorCorrectionDialogController {
     private void showPreview(Color channel) {
         GuiSingleton gui = GuiSingleton.getInstance();
         if (!channel.equals(gui.selectedChannel)) {
+            boolean grayscale = Color.GRAY.equals(channel) || Color.WHITE.equals(channel);
+            halfFullSaturation.setDisable(grayscale);
+            if (grayscale && latencyTestToggle.isSelected()) {
+                latencyTestToggle.setSelected(false);
+                latencyTest();
+            }
             gui.selectedChannel = channel;
             setLabelClass();
         }
@@ -372,7 +376,7 @@ public class ColorCorrectionDialogController {
         settingsController.miscTabController.whiteTemp.setValue(whiteTemp.getValue());
         MainSingleton.getInstance().config.setWhiteTemperature(MiscTabOptions.storedWhiteTemperature(whiteTemp.getValue()));
         settingsController.miscTabController.turnOnLEDs(MainSingleton.getInstance().config, false);
-        showPreview(Color.WHITE);
+        showChannelPreview(ColorCorrectionOptions.SAMPLE_SLIDER.max());
     }
 
     /**
@@ -419,11 +423,7 @@ public class ColorCorrectionDialogController {
     private void updateWhiteBalance() {
         Configuration config = MainSingleton.getInstance().config;
         ColorCorrectionOptions.applyWhiteBalance(config, whiteBalanceRed.getValue(), whiteBalanceGreen.getValue(), whiteBalanceBlue.getValue());
-        if (latencyTestToggle.isSelected()) {
-            latencyTestToggle.setSelected(false);
-            latencyTest();
-        }
-        showPreview(Color.WHITE);
+        showChannelPreview(ColorCorrectionOptions.SAMPLE_SLIDER.max());
     }
 
     /**
@@ -431,7 +431,7 @@ public class ColorCorrectionDialogController {
      */
     private void setGreyLightness() {
         updateHsl(Enums.ColorEnum.GREY, 0, 0, greyChannel.getValue());
-        showPreview(Color.GRAY);
+        showChannelPreview(ColorCorrectionOptions.SAMPLE_GRAY_START + 50);
     }
 
     /**
@@ -439,7 +439,7 @@ public class ColorCorrectionDialogController {
      */
     private void setRedChannel() {
         updateHsl(Enums.ColorEnum.RED, redHue.getValue(), redSaturation.getValue(), redLightness.getValue());
-        showChromaticPreview(Enums.ColorEnum.RED);
+        showChannelPreview(Enums.ColorEnum.RED.getVal());
     }
 
     /**
@@ -447,7 +447,7 @@ public class ColorCorrectionDialogController {
      */
     private void setYellowChannel() {
         updateHsl(Enums.ColorEnum.YELLOW, yellowHue.getValue(), yellowSaturation.getValue(), yellowLightness.getValue());
-        showChromaticPreview(Enums.ColorEnum.YELLOW);
+        showChannelPreview(Enums.ColorEnum.YELLOW.getVal());
     }
 
     /**
@@ -455,7 +455,7 @@ public class ColorCorrectionDialogController {
      */
     private void setGreenChannel() {
         updateHsl(Enums.ColorEnum.GREEN, greenHue.getValue(), greenSaturation.getValue(), greenLightness.getValue());
-        showChromaticPreview(Enums.ColorEnum.GREEN);
+        showChannelPreview(Enums.ColorEnum.GREEN.getVal());
     }
 
     /**
@@ -463,7 +463,7 @@ public class ColorCorrectionDialogController {
      */
     private void setCyanChannel() {
         updateHsl(Enums.ColorEnum.CYAN, cyanHue.getValue(), cyanSaturation.getValue(), cyanLightness.getValue());
-        showChromaticPreview(Enums.ColorEnum.CYAN);
+        showChannelPreview(Enums.ColorEnum.CYAN.getVal());
     }
 
     /**
@@ -471,7 +471,7 @@ public class ColorCorrectionDialogController {
      */
     private void setBlueChannel() {
         updateHsl(Enums.ColorEnum.BLUE, blueHue.getValue(), blueSaturation.getValue(), blueLightness.getValue());
-        showChromaticPreview(Enums.ColorEnum.BLUE);
+        showChannelPreview(Enums.ColorEnum.BLUE.getVal());
     }
 
     /**
@@ -479,7 +479,7 @@ public class ColorCorrectionDialogController {
      */
     private void setMagentaChannel() {
         updateHsl(Enums.ColorEnum.MAGENTA, magentaHue.getValue(), magentaSaturation.getValue(), magentaLightness.getValue());
-        showChromaticPreview(Enums.ColorEnum.MAGENTA);
+        showChannelPreview(Enums.ColorEnum.MAGENTA.getVal());
     }
 
     /**
@@ -807,7 +807,7 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Resets the LED layout, color controls, and preview hue, then displays the LED layout pattern.
+     * Resets the LED layout, color controls, and preview sample, then displays the LED layout pattern.
      */
     @FXML
     public void reset() {
@@ -830,9 +830,9 @@ public class ColorCorrectionDialogController {
         initSaturationValues(c);
         initLightnessValues(c);
         initHueValues(c);
-        setPreviewHue((float) ColorCorrectionOptions.SAMPLE_HUE.neutral());
         whiteTemp.setValue(Constants.DEFAULT_WHITE_TEMP * 100);
         setWhiteTemperature();
+        setPreviewSample(ColorCorrectionOptions.SAMPLE_SLIDER.neutral());
         showPreview(Color.BLACK);
     }
 
