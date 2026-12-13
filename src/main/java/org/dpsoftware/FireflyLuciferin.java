@@ -23,9 +23,6 @@ package org.dpsoftware;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.LoggerContext;
-import javafx.application.Application;
-import javafx.application.Platform;
-import javafx.stage.Stage;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.dpsoftware.audio.AudioSingleton;
@@ -48,7 +45,6 @@ import org.dpsoftware.utilities.CommonUtility;
 import org.dpsoftware.utilities.PropertiesLoader;
 import org.slf4j.LoggerFactory;
 
-import javax.swing.*;
 import java.awt.*;
 import java.io.File;
 import java.io.IOException;
@@ -69,7 +65,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 @Slf4j
 @Getter
-public class FireflyLuciferin extends Application {
+public class FireflyLuciferin {
 
     private final ImageProcessor imageProcessor;
     private final GrabberManager grabberManager;
@@ -88,7 +84,9 @@ public class FireflyLuciferin extends Application {
     private int executorNumber;
 
     /**
-     * Constructor
+     * Load the active profile and prepare the capture, output and power management services.
+     * Desktop callers construct the application on the JavaFX thread because the first run
+     * may open the settings window.
      */
     public FireflyLuciferin() {
         PropertiesLoader propertiesLoader = new PropertiesLoader();
@@ -129,7 +127,6 @@ public class FireflyLuciferin extends Application {
         // Check if I'm the main program, if yes and multi monitor, spawn other guys
         NativeExecutor.spawnNewInstances();
         initThreadPool();
-        main.hostServices = this.getHostServices();
         powerSavingManager = new PowerSavingManager();
         powerSavingManager.setLastFrameTime(LocalDateTime.now());
         NativeExecutor.setHighPriorityThreads(main.getConfig().getThreadPriority());
@@ -171,46 +168,54 @@ public class FireflyLuciferin extends Application {
     }
 
     /**
-     * Startup JavaFX context
+     * Prepare the configuration directory and start Firefly. A headless instance starts
+     * the shared services directly. Only the desktop launcher initializes JavaFX.
      *
-     * @param args startup args
+     * @param args command-line arguments accepted by {@link #manageStartupArgs(MainSingleton, String[])}
+     * @throws Exception if the application cannot start
      */
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         MainSingleton main = MainSingleton.getInstance();
         manageStartupArgs(main, args);
         moveToStandardDocsFolder();
-        NativeExecutor.createStartWMClass();
+        if (!main.isHeadlessMode()) {
+            NativeExecutor.createStartWMClass();
+        }
         StorageManager sm = new StorageManager();
         sm.deleteTempFiles();
         sm.createSystemdService();
-        launch(Objects.requireNonNull(args));
+        if (main.isHeadlessMode()) {
+            new FireflyLuciferin().start();
+        } else {
+            JavaFXStarter.launchDesktop(args);
+        }
     }
 
     /**
-     * Parse the startup arguments and apply the related side effects:
-     * a single h argument starts instance #1 with the default profile in headless mode,
-     * a restart lock argument makes the replacement wait for the previous process to exit,
-     * -h as third arg enables headless mode,
-     * args[0] is the instance number whoAmI and disables instance spawning,
-     * args[1] is the profile to use, defaults to the default profile.
+     * Wait for any previous instance named by a restart lock, then select the instance,
+     * profile and startup mode. An explicit instance number disables instance spawning.
+     * A saved startup profile takes precedence over the command-line profile.
+     * <p>
+     * A standalone {@code -h} selects instance 1 with the default profile. Headless mode
+     * also applies when {@code -h} follows the instance and profile or AWT reports no display.
      *
-     * @param main MainSingleton to set the parsed values on
-     * @param args startup arguments
+     * @param main application state that receives the resolved settings
+     * @param args optional restart lock followed by the startup arguments, or {@code null} for defaults
+     * @throws NumberFormatException if the supplied instance number is invalid
      */
     static void manageStartupArgs(MainSingleton main, String[] args) {
-        if (args != null && args.length == 1 && Constants.HEADLESS_ARG.equals(args[0])) {
-            // Launched with a single -h: start instance #1 with the default profile, headless.
-            args = new String[]{"1", LabelKey.DEFAULT, Constants.HEADLESS_ARG};
-        }
         if (args != null && args.length > 0 && NativeExecutor.isRestartLockArgument(args[0])) {
             NativeExecutor.waitForRestartLock(args[0]);
             args = Arrays.copyOfRange(args, 1, args.length);
         }
+        if (args != null && args.length == 1 && Constants.HEADLESS_ARG.equals(args[0])) {
+            args = new String[]{"1", LabelKey.DEFAULT, Constants.HEADLESS_ARG};
+        }
         JavaFXStarter.startupArgs = args;
-        if (java.awt.GraphicsEnvironment.isHeadless() || (args != null && args.length > 2 && Constants.HEADLESS_ARG.equals(args[2]))) {
-            log.info("Running in headless mode");
-            main.setHeadlessMode(true);
-            System.setProperty("glass.platform", "Headless");
+        boolean headlessRequested = args != null && args.length > 2 && Constants.HEADLESS_ARG.equals(args[2]);
+        main.setHeadlessMode(headlessRequested || GraphicsEnvironment.isHeadless());
+        if (main.isHeadlessMode()) {
+            log.info("Running in headless mode without the JavaFX toolkit");
         }
         if (args != null && args.length > 0) {
             main.whoAmI = Integer.parseInt(args[0]);
@@ -316,17 +321,13 @@ public class FireflyLuciferin extends Application {
     }
 
     /**
-     * Create one fast consumer and many producers.
+     * Start the configured network services, device connections, capture workers and scheduled tasks.
+     * The primary instance always starts the web interface in headless mode.
+     *
+     * @throws Exception if the user interface or capture workers cannot start
      */
-    @Override
-    public void start(Stage stage) throws Exception {
+    void start() throws Exception {
         MainSingleton main = MainSingleton.getInstance();
-        // Tray operation must not depend on opening the settings window first.
-        Platform.setImplicitExit(false);
-        // Gnome 3 doesn't like this
-        if (!main.isHeadlessMode() && !NativeExecutor.isLinux()) {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        }
         scheduleCheckForNightMode();
         configureStartupLogging();
         if (main.whoAmI == 1) {
@@ -378,9 +379,9 @@ public class FireflyLuciferin extends Application {
         if (!main.getConfig().isMqttEnable() && !main.getConfig().isFullFirmware()) {
             serialManager.manageSolidLed();
         }
-        scheduleBackgroundTasks(stage);
+        scheduleBackgroundTasks();
         // Preload main dialog that requires 1.8s to laod the FXML (more or less on a 13900K CPU)
-        if (NativeExecutor.isSystemTraySupported() && !main.isHeadlessMode()) {
+        if (!main.isHeadlessMode() && NativeExecutor.isSystemTraySupported()) {
             main.guiManager.showSettingsDialog(true);
         }
         NativeExecutor.setSimdAvxInstructions();
@@ -441,12 +442,11 @@ public class FireflyLuciferin extends Application {
     }
 
     /**
-     * Schedule background tasks
-     *
-     * @param stage main stage
+     * Register the shutdown hook and schedule power saving, night light and profile checks.
+     * Only desktop sessions on Wayland need the periodic keepalive frames.
      */
     @SuppressWarnings("all")
-    private void scheduleBackgroundTasks(Stage stage) {
+    private void scheduleBackgroundTasks() {
         MainSingleton main = MainSingleton.getInstance();
         // Wayland only, create a task that pings Glow Worm device every 2 seconds, this is needed because wayland stops sending
         // updates to the device when the image on the screen is still.

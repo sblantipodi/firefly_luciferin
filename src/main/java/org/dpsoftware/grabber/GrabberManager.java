@@ -32,6 +32,7 @@ import org.dpsoftware.audio.AudioSingleton;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.Enums;
+import org.dpsoftware.gui.GuiManager;
 import org.dpsoftware.gui.LabelKey;
 import org.dpsoftware.gui.controllers.SettingsController;
 import org.dpsoftware.managers.*;
@@ -780,10 +781,47 @@ public class GrabberManager {
     }
 
     /**
-     * Small benchmark to check if Glow Worm Luciferin firmware can keep up with Firefly Luciferin PC software
+     * Log the suggested frame rate. When sync checks allow an adjustment, prompt desktop
+     * users or apply the suggestion automatically in headless mode. Restart with the
+     * current profile after saving the adjusted rate.
+     */
+    private static void suggestFramerate() {
+        MainSingleton main = MainSingleton.getInstance();
+        Configuration config = main.config;
+        String suggested = String.valueOf(getSuggestedFramerate());
+        String header = CommonUtility.getWord(LabelKey.FRAMERATE_HEADER);
+        String content = CommonUtility.getWord(LabelKey.FRAMERATE_CONTEXT).replace("{0}", suggested);
+        log.error("{}. {}", header, content);
+        if (!config.isSyncCheck() || (!config.getSmoothingType().equals(Enums.Smoothing.DISABLED.getBaseI18n())
+                && config.getFrameInsertionTarget() != 0)) {
+            return;
+        }
+        if (!main.isHeadlessMode()) {
+            Optional<ButtonType> result = main.guiManager.showAlert(CommonUtility.getWord(LabelKey.FRAMERATE_TITLE),
+                    header, content, Alert.AlertType.CONFIRMATION);
+            if (result.orElse(ButtonType.OK) != ButtonType.OK) {
+                return;
+            }
+        }
+        try {
+            config.setDesiredFramerate(suggested);
+            new StorageManager().writeConfig(config, null);
+            if (main.isHeadlessMode()) {
+                NativeExecutor.restartNativeInstanceWithCurrentProfile();
+            } else {
+                new SettingsController().exit(null);
+            }
+        } catch (IOException e) {
+            log.error("Can't write config file.", e);
+        }
+    }
+
+    /**
+     * Compare the device frame rate with the capture rate. Attempt recovery when the device
+     * stops responding and queue a frame rate suggestion when it consistently falls behind.
      *
-     * @param framerateAlert number of times Firefly was faster than Glow Worm
-     * @param notified       don't alert user more than one time
+     * @param framerateAlert count of consecutive samples outside the allowed margin
+     * @param notified       flag that prevents repeated suggestions for the same benchmark
      */
     public void runBenchmark(AtomicInteger framerateAlert, AtomicBoolean notified) {
         int benchIteration = Constants.NUMBER_OF_BENCHMARK_ITERATION;
@@ -816,27 +854,7 @@ public class GrabberManager {
             }
             if (framerateAlert.get() == benchIteration && !notified.get() && MainSingleton.getInstance().FPS_GW_CONSUMER > 0) {
                 notified.set(true);
-                javafx.application.Platform.runLater(() -> {
-                    int suggestedFramerate = getSuggestedFramerate();
-                    log.error("{}. {}", CommonUtility.getWord(LabelKey.FRAMERATE_HEADER), CommonUtility.getWord(LabelKey.FRAMERATE_CONTEXT)
-                            .replace("{0}", String.valueOf(suggestedFramerate)));
-                    if (MainSingleton.getInstance().config.isSyncCheck() && (MainSingleton.getInstance().config.getSmoothingType().equals(Enums.Smoothing.DISABLED.getBaseI18n()) || MainSingleton.getInstance().config.getFrameInsertionTarget() == 0)) {
-                        Optional<ButtonType> result = MainSingleton.getInstance().guiManager.showAlert(CommonUtility.getWord(LabelKey.FRAMERATE_TITLE), CommonUtility.getWord(LabelKey.FRAMERATE_HEADER),
-                                CommonUtility.getWord(LabelKey.FRAMERATE_CONTEXT).replace("{0}", String.valueOf(suggestedFramerate)), Alert.AlertType.CONFIRMATION);
-                        ButtonType button = result.orElse(ButtonType.OK);
-                        if (button == ButtonType.OK) {
-                            try {
-                                StorageManager sm = new StorageManager();
-                                MainSingleton.getInstance().config.setDesiredFramerate(String.valueOf(suggestedFramerate));
-                                sm.writeConfig(MainSingleton.getInstance().config, null);
-                                SettingsController settingsController = new SettingsController();
-                                settingsController.exit(null);
-                            } catch (IOException ioException) {
-                                log.error("Can't write config file.");
-                            }
-                        }
-                    }
-                });
+                GuiManager.runLater(GrabberManager::suggestFramerate);
             }
         }
     }

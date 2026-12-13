@@ -85,11 +85,11 @@ public class SetAspectRatioTool extends AbstractMcpTool {
     }
 
     /**
-     * Validate the requested mode before applying it on the FX thread.
+     * Validate the requested mode and apply it through the shared aspect ratio action.
      *
      * @param arguments input containing an aspectRatio
      * @return applied aspect ratio settings or a validation error
-     * @throws Exception if execution on the FX thread fails
+     * @throws Exception if the update fails, times out or its result cannot be serialized
      */
     @Override
     public ObjectNode execute(JsonNode arguments) throws Exception {

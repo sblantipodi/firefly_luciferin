@@ -61,6 +61,8 @@ import java.awt.*;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 
@@ -70,6 +72,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 @NoArgsConstructor
 public class GuiManager {
+
+    private static final Executor HEADLESS_ACTIONS = Executors.newSingleThreadExecutor(
+            Thread.ofVirtual().name("firefly-headless-actions").factory());
 
     public PipelineManager pipelineManager;
     public TrayIconManager trayIconManager;
@@ -108,6 +113,20 @@ public class GuiManager {
             } else {
                 trayIconManager = new TrayIconAppIndicator();
             }
+        }
+    }
+
+    /**
+     * Queue a shared action on the JavaFX application thread or on a single headless worker.
+     * Both modes preserve submission order and let the calling thread return immediately.
+     *
+     * @param action operation supported in both modes
+     */
+    public static void runLater(Runnable action) {
+        if (MainSingleton.getInstance().isHeadlessMode()) {
+            HEADLESS_ACTIONS.execute(action);
+        } else {
+            Platform.runLater(action);
         }
     }
 

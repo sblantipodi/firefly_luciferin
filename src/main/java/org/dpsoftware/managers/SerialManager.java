@@ -506,6 +506,8 @@ public class SerialManager {
 
     /**
      * Open the selected port and apply the explicit baud rate or start automatic detection.
+     * Schedule a retry on failure. On Linux, report the first failure in a desktop dialog
+     * or in the log when running headless.
      *
      * @param request  identifier of the queued connection request
      * @param portName explicit port name, or an empty string to use the configured output
@@ -550,7 +552,7 @@ public class SerialManager {
             retrySerialConnection(request, portName, baudRate);
             if (NativeExecutor.isLinux() && !alertSent) {
                 alertSent = true;
-                Platform.runLater(() -> {
+                GuiManager.runLater(() -> {
                     String content = CommonUtility.getWord(LabelKey.USB_NOT_AVAILABLE_CONTENT);
                     if (NativeExecutor.isSnap()) {
                         content += CommonUtility.getWord(LabelKey.USB_NOT_AVAILABLE_CONTENT_SNAP);
@@ -1109,7 +1111,8 @@ public class SerialManager {
         }
 
         /**
-         * Apply the reported rate to the port and publish an alert after a profile correction is saved.
+         * Apply the reported rate to the port. Record any saved profile correction for the
+         * web interface and notify the desktop only when a graphical session is active.
          *
          * @param detected supported baud rate reported by the firmware
          */
@@ -1138,7 +1141,7 @@ public class SerialManager {
                 baudRateAdjustment = adjustment;
                 log.warn("Baud rate mismatch on {}: updated the profile from {} to {} baud", port, configuredRate, detectedRate);
                 GuiManager gui = MainSingleton.getInstance().guiManager;
-                if (gui != null) {
+                if (gui != null && !MainSingleton.getInstance().isHeadlessMode()) {
                     Platform.runLater(() -> gui.showSerialBaudRateAdjustment(adjustment));
                 }
             } catch (IOException e) {

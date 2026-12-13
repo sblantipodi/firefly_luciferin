@@ -21,7 +21,6 @@
 */
 package org.dpsoftware.managers;
 
-import javafx.application.Platform;
 import javafx.scene.control.Alert;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +34,7 @@ import org.dpsoftware.grabber.DbusScreenCast;
 import org.dpsoftware.grabber.GStreamerGrabber;
 import org.dpsoftware.grabber.GrabberSingleton;
 import org.dpsoftware.grabber.ImageProcessor;
+import org.dpsoftware.gui.GuiManager;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.LabelKey;
 import org.dpsoftware.gui.elements.DisplayInfo;
@@ -389,33 +389,34 @@ public class PipelineManager {
     }
 
     /**
-     * Callback used to restart the capture pipeline. It acceps a method as input.
+     * Queue a capture restart with an optional action before capture stops.
      *
-     * @param commandBefore callback to execute before the restart process
+     * @param commandBefore action to run before stopping capture, or {@code null}
      */
     public static void restartCapture(Runnable commandBefore) {
         restartCapture(commandBefore, null, false);
     }
 
     /**
-     * Callback used to restart the capture pipeline. It acceps a method as input.
+     * Queue a capture restart with optional actions before stopping and resuming capture.
      *
-     * @param commandBefore callback to execute before the restart process
-     * @param commandAfter  callback to execute after the restart process
+     * @param commandBefore action to run before stopping capture, or {@code null}
+     * @param commandAfter  action to run after the delay and before refreshing the LED state, or {@code null}
      */
     public static void restartCapture(Runnable commandBefore, Runnable commandAfter) {
         restartCapture(commandBefore, commandAfter, false);
     }
 
     /**
-     * Callback used to restart the capture pipeline. It acceps a method as input.
+     * Queue the stop operation on the JavaFX thread or the headless worker.
+     * After the restart delay, refresh the LED state and resume capture.
      *
-     * @param commandBefore callback to execute before the restart process
-     * @param commandAfter  callback to execute after the restart process
-     * @param pipelineOnly if true, restarts the capturing pipeline but does not send the STOP signal to the firmware
+     * @param commandBefore action to run before stopping capture, or {@code null}
+     * @param commandAfter  action to run after the delay and before refreshing the LED state, or {@code null}
+     * @param pipelineOnly  whether to stop only the pipeline and omit the firmware STOP command
      */
     public static void restartCapture(Runnable commandBefore, Runnable commandAfter, boolean pipelineOnly) {
-        Platform.runLater(() -> {
+        GuiManager.runLater(() -> {
             if (commandBefore != null) commandBefore.run();
             if (pipelineOnly) {
                 MainSingleton.getInstance().guiManager.stopPipeline();

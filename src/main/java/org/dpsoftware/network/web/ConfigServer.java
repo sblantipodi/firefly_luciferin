@@ -833,10 +833,12 @@ public class ConfigServer {
     }
 
     /**
-     * Apply a combo change to the running configuration on the JavaFX thread.
+     * Apply a web selection to the running configuration and schedule a capture restart
+     * when the selected setting requires one.
      *
-     * @param comboName the name of the combo box that changed
-     * @param value     the newly selected value, as a JSON node (string or boolean)
+     * @param comboName name of the setting that changed
+     * @param value     JSON value supplied by the web client
+     * @throws IllegalArgumentException if a required value is missing or invalid
      */
     private void applyComboChange(String comboName, JsonNode value) {
         if (WebFieldNames.ENABLE_AUTOMATIC_GAMMA.equals(comboName)

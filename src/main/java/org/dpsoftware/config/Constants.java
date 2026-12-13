@@ -21,8 +21,6 @@
 */
 package org.dpsoftware.config;
 
-import javafx.scene.paint.Color;
-
 import java.util.ArrayList;
 import java.util.Arrays;
 
@@ -36,7 +34,6 @@ public class Constants {
     public static final String SOFTWARE_NAME = "Luciferin";
     public static final String FIRMWARE_NAME = "Glow Worm Luciferin";
     public static final String FIREFLY_LUCIFERIN = "Firefly Luciferin";
-    public static final Color DEFAULT_COLOR = Color.rgb(255, 82, 0);
     public static final String DEFAULT_CUBE_LUT = "HDR to BT709.cube";
     public static final String DEFAULT_BAUD_RATE = Enums.BaudRate.BAUD_RATE_500000.getBaudRate();
     public static final String DEFAULT_FRAMERATE = "30";
