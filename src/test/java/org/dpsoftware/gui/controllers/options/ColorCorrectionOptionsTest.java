@@ -44,8 +44,11 @@ class ColorCorrectionOptionsTest {
         assertEquals(new Color(64, 64, 191), ColorCorrectionOptions.sliderSampleColor(240, 0.5F));
     }
 
+    /**
+     * Checks every grayscale label and RGB value, including the white channel at 100%.
+     */
     @Test
-    void mapsEveryGrayLevelToAnUnsaturatedSampleAndSelectsWhiteAtTheTop() {
+    void mapsEveryGrayLevelToAnUnsaturatedSampleAndSelectsWhiteAt100Percent() {
         assertEquals(361, ColorCorrectionOptions.SAMPLE_GRAY_START);
         assertEquals(461, ColorCorrectionOptions.SAMPLE_SLIDER.max());
         for (int percent = 0; percent <= 100; percent++) {

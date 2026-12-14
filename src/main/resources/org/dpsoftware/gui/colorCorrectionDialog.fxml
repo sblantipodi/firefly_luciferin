@@ -157,7 +157,7 @@
               GridPane.rowIndex="1" GridPane.rowSpan="8" GridPane.valignment="CENTER">
             <Slider fx:id="hueMonitorSlider" accessibleText="%tooltip.color.correction.hue.monitor.slider"
                     minorTickCount="0" orientation="VERTICAL" prefHeight="260.0" prefWidth="21.0"
-                    snapToTicks="true" styleClass="sampleHue">
+                    scaleY="-1.0" snapToTicks="true" styleClass="sampleHue">
                 <VBox.margin>
                     <Insets/>
                 </VBox.margin>

@@ -157,13 +157,27 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Initializes the color controls, calibration preview, and latency-test listeners.
+     * Initializes the color controls, keyboard navigation for the flipped sample slider,
+     * calibration preview, and latency-test listeners.
      */
     @FXML
     protected void initialize() {
         configureSliderRange(ColorCorrectionOptions.HUE, redHue, yellowHue, greenHue, cyanHue, blueHue, magentaHue);
         configureSliderRange(ColorCorrectionOptions.SAMPLE_SLIDER, hueMonitorSlider);
         hueMonitorSlider.setBlockIncrement(ColorCorrectionOptions.SAMPLE_SLIDER.step());
+        hueMonitorSlider.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            if (event.isShiftDown() || event.isControlDown() || event.isAltDown() || event.isMetaDown()) {
+                return;
+            }
+            switch (event.getCode()) {
+                case UP, KP_UP -> hueMonitorSlider.decrement();
+                case DOWN, KP_DOWN -> hueMonitorSlider.increment();
+                default -> {
+                    return;
+                }
+            }
+            event.consume();
+        });
         hueMonitorValue.textProperty().bind(hueMonitorSlider.valueProperty()
                 .map(value -> ColorCorrectionOptions.sampleLabel((int) Math.round(value.doubleValue()))));
         configureSliderRange(ColorCorrectionOptions.SATURATION, redSaturation, yellowSaturation, greenSaturation,
