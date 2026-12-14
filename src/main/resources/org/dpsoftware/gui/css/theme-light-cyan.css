@@ -25,7 +25,8 @@
 
 .roundedBordersDialog {
     -fx-border-color: #b4bfd7 !important;
-    -fx-background-color: #f4f7fb;
+    -dialog-surface: #f4f7fb !important;
+    -fx-background-color: -dialog-surface;
 }
 
 #rootPane {

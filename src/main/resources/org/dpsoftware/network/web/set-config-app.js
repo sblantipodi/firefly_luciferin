@@ -434,7 +434,9 @@ function wireSelectChangeListeners() {
                 var request = el.id === 'resamplingFactor' ? withLivePreviewRestart(change) : change();
                 request.then(function () {
                     if (el.id === 'effect') setMiscLedButton(true);
-                    if (el.id === 'colorMode') refreshColorCorrectionPreview();
+                    if (el.id === 'colorMode' || (['gamma', 'gammaLevel'].includes(el.id) && document.getElementById('ccHighlightsOnly')?.checked)) {
+                        refreshColorCorrectionPreview();
+                    }
                 }).catch(function (error) {
                     if (el.id === 'resamplingFactor') {
                         showToast('Unable to update live preview: ' + error.message, 'bg-danger text-white');
@@ -677,7 +679,9 @@ $(function () {
         document.getElementById('effect').addEventListener('change', syncMiscEffectFields);
         document.getElementById('enableAutomaticGamma').addEventListener('change', function (event) {
             syncGammaControls();
-            sendLiveChange('enableAutomaticGamma', event.target.checked).catch(function () {
+            sendLiveChange('enableAutomaticGamma', event.target.checked).then(function () {
+                if (document.getElementById('ccHighlightsOnly')?.checked) refreshColorCorrectionPreview();
+            }).catch(function () {
             });
         });
         wireSmoothingControls();

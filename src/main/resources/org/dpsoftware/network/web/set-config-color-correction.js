@@ -40,7 +40,10 @@ export function buildColorCorrectionHtml() {
         ? '<fieldset class="cc-white-balance"><legend>' + escapeHtml(options.whiteBalanceLabel)
         + '</legend><div class="cc-gains">' + options.gains.map(function (slider) {
             return sliderHtml({...slider, suffix: '%'});
-        }).join('') + '</div></fieldset>'
+        }).join('') + '</div><div class="form-check mt-2" title="' + escapeHtml(options.highlightsOnlyHelp) + '">'
+        + '<input class="form-check-input" type="checkbox" id="ccHighlightsOnly" data-calibration="highlightsOnly">'
+        + '<label class="form-check-label" for="ccHighlightsOnly">' + escapeHtml(options.highlightsOnlyLabel)
+        + '</label></div></fieldset>'
         : '';
     const hue = options.sampleHueRange;
     const samples = ['ccBefore', 'ccAfter'].map(id =>
@@ -105,12 +108,20 @@ export function refreshColorCorrectionPreview() {
     previewTimer = setTimeout(requestPreview, 80);
 }
 
-function editSlider(control) {
+function setCalibrationValue(control, value) {
+    if (control.type === 'checkbox') {
+        control.checked = value ?? false;
+    } else {
+        control.value = value ?? control.dataset.neutral;
+        readout(control);
+    }
+}
+
+function editControl(control) {
     const key = control.dataset.calibration;
-    const value = Number(control.value);
+    const value = control.type === 'checkbox' ? control.checked : Number(control.value);
     edits.set(key, value);
     pending.set(key, value);
-    readout(control);
 }
 
 export function wireColorCorrection() {
@@ -118,14 +129,15 @@ export function wireColorCorrection() {
     panel().addEventListener('input', function (event) {
         const control = event.target;
         if (control.dataset.calibration) {
-            editSlider(control);
+            if (control.type === 'range') readout(control);
+            editControl(control);
         }
         refreshColorCorrectionPreview();
     });
     document.getElementById('ccReset').addEventListener('click', function () {
         panel().querySelectorAll('[data-calibration]').forEach(function (control) {
-            control.value = control.dataset.neutral;
-            editSlider(control);
+            setCalibrationValue(control);
+            editControl(control);
         });
         refreshColorCorrectionPreview();
     });
@@ -134,8 +146,7 @@ export function wireColorCorrection() {
 export function fillColorCorrection(config) {
     if (!panel()) return;
     panel().querySelectorAll('[data-calibration]').forEach(function (control) {
-        control.value = config?.[control.dataset.calibration] ?? control.dataset.neutral;
-        readout(control);
+        setCalibrationValue(control, config?.[control.dataset.calibration]);
     });
     panel().disabled = false;
     refreshColorCorrectionPreview();

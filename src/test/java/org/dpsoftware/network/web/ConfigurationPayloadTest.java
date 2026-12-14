@@ -85,12 +85,36 @@ class ConfigurationPayloadTest {
     }
 
     /**
-     * Checks that invalid calibration edits cannot partially modify a running profile.
+     * Verifies that the checkbox and RGB sliders can be edited independently during preview and save.
+     *
+     * @throws IOException if the saved profile cannot be decoded
+     */
+    @Test
+    void highlightModeCanBeToggledWithoutReplacingTheGains() throws IOException {
+        Configuration saved = savedConfig();
+        saved.setWhiteBalance(new WhiteBalance(100, 92, 95));
+        ObjectNode payload = CommonUtility.JSON_MAPPER.createObjectNode();
+        payload.putObject(WebFieldNames.COLOR_CORRECTION).put("highlightsOnly", true);
+        Configuration updated = ConfigurationPayload.apply(payload, saved);
+        assertEquals(new WhiteBalance(100, 92, 95, true), updated.getWhiteBalance());
+        assertTrue(ConfigurationPayload.toWebConfig(updated).path(WebFieldNames.COLOR_CORRECTION).path("highlightsOnly").asBoolean());
+        assertFalse(saved.getWhiteBalance().highlightsOnly());
+
+        ColorCorrectionPayload.apply(updated, CommonUtility.JSON_MAPPER.createObjectNode().put("blue", 96));
+        assertEquals(new WhiteBalance(100, 92, 96, true), updated.getWhiteBalance());
+        ColorCorrectionPayload.apply(updated, CommonUtility.JSON_MAPPER.createObjectNode().put("highlightsOnly", false));
+        assertEquals(new WhiteBalance(100, 92, 96), updated.getWhiteBalance());
+    }
+
+    /**
+     * Checks that invalid calibration edits, including a non-boolean flag, cannot partially modify a running profile.
      */
     @Test
     void rejectsUnsupportedOrOutOfRangeColorCorrectionBeforeApplyingAnyEdits() {
         Configuration config = savedConfig();
         ObjectNode controls = CommonUtility.JSON_MAPPER.createObjectNode().put("RED.hue", 16);
+        assertThrows(IllegalArgumentException.class, () -> ColorCorrectionPayload.apply(config, controls.put("highlightsOnly", 1)));
+        controls.remove("highlightsOnly");
         assertThrows(IllegalArgumentException.class, () -> ColorCorrectionPayload.apply(config, controls.put("green", 101)));
         controls.remove("green");
         assertThrows(IllegalArgumentException.class, () -> ColorCorrectionPayload.apply(config, controls.put("MASTER.saturation", 0.5)));

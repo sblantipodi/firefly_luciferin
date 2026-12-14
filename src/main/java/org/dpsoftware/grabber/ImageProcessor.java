@@ -155,9 +155,7 @@ public class ImageProcessor {
      * @return the color with inverse gamma applied, ready for accurate screen display
      */
     public static Color inverseGammaCorrection(Color color) {
-        Configuration config = MainSingleton.getInstance().config;
-        double gamma = config.isEnableAutomaticGamma() ? Double.longBitsToDouble(currentGammaAtomic.get()) : MainSingleton.getInstance().config.getGamma();
-        double invGamma = 1.0 / gamma;
+        double invGamma = 1.0 / effectiveGamma(MainSingleton.getInstance().config);
         return new Color(
                 clamp((int) (255.0 * Math.pow(color.getRed() / 255.0, invGamma))),
                 clamp((int) (255.0 * Math.pow(color.getGreen() / 255.0, invGamma))),
@@ -228,19 +226,33 @@ public class ImageProcessor {
     }
 
     /**
-     * Adjust gamma based on a given color using adaptive gamma correction.
-     * On dark scenes, gamma is reduced to prevent colors from being crushed to black.
-     * On bright scenes, the configured gamma is used as-is.
-     * The transition between the two is smooth using a smoothstep function.
+     * Resolves the gamma used for capture, highlight correction, and calibration previews.
+     *
+     * @param config profile providing the gamma settings
+     * @return the current adaptive exponent when enabled, or the configured fixed exponent
+     */
+    public static double effectiveGamma(Configuration config) {
+        return config.isEnableAutomaticGamma() ? Double.longBitsToDouble(currentGammaAtomic.get()) : config.getGamma();
+    }
+
+    /**
+     * Applies the current fixed or adaptive gamma to a captured color.
      *
      * @param color the color to adjust
      * @return the gamma corrected color
      */
     static ColorFloat gammaCorrection(ColorFloat color) {
-        Configuration config = MainSingleton.getInstance().config;
-        double gamma = config.isEnableAutomaticGamma()
-                ? Double.longBitsToDouble(currentGammaAtomic.get())
-                : MainSingleton.getInstance().config.getGamma();
+        return gammaCorrection(color, effectiveGamma(MainSingleton.getInstance().config));
+    }
+
+    /**
+     * Converts a screen sample to LED drive values with the specified gamma.
+     *
+     * @param color source RGB components on the 0 to 255 scale
+     * @param gamma exponent used for all three channels
+     * @return gamma-corrected RGB components clamped to the 0 to 255 scale
+     */
+    public static ColorFloat gammaCorrection(ColorFloat color, double gamma) {
         return new ColorFloat(
                 (float) (255.0 * Math.pow(color.r() / 255.0, gamma)),
                 (float) (255.0 * Math.pow(color.g() / 255.0, gamma)),

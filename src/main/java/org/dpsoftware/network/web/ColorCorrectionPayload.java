@@ -20,6 +20,7 @@ import java.util.List;
 final class ColorCorrectionPayload {
 
     private static final List<String> GAINS = List.of("red", "green", "blue");
+    private static final String HIGHLIGHTS_ONLY = "highlightsOnly";
     private static final List<Axis> AXES = List.of(Axis.values());
     private static final Map<String, Range> RANGES = sliderRanges();
 
@@ -48,7 +49,7 @@ final class ColorCorrectionPayload {
     /**
      * Builds the metadata used to render the web color correction panel.
      *
-     * @return slider bounds, localized labels, and color preview settings
+     * @return slider bounds, localized control labels and help, and color preview settings
      */
     static ObjectNode controls() {
         ObjectNode result = CommonUtility.JSON_MAPPER.createObjectNode();
@@ -79,6 +80,8 @@ final class ColorCorrectionPayload {
             axes.put(axis.name(), axis.label());
         }
         result.put("whiteBalanceLabel", CommonUtility.getWord("fxml.colorcorrection.white.balance"));
+        result.put("highlightsOnlyLabel", CommonUtility.getWord("fxml.colorcorrection.white.balance.highlights"));
+        result.put("highlightsOnlyHelp", CommonUtility.getWord(LabelKey.TOOLTIP_WHITE_BALANCE_HIGHLIGHTS));
         result.put("sampleLabel", CommonUtility.getWord("web.colorCorrection.preview"));
         result.put("resetLabel", CommonUtility.getWord("fxml.colorcorrection.reset"));
         result.put("beforeLabel", CommonUtility.getWord(LabelKey.TC_BEFORE_TEXT));
@@ -88,10 +91,10 @@ final class ColorCorrectionPayload {
     }
 
     /**
-     * Reads the calibration stored in the profile for pre-filling the web sliders.
+     * Reads the calibration stored in the profile for pre-filling the web controls.
      *
      * @param config profile supplying the stored calibration
-     * @return calibration parameters in the displayed slider units
+     * @return calibration parameters in the displayed slider units and the highlight checkbox state
      */
     static ObjectNode values(Configuration config) {
         ObjectNode result = CommonUtility.JSON_MAPPER.createObjectNode();
@@ -108,15 +111,16 @@ final class ColorCorrectionPayload {
             }
         }
         var gains = config.getWhiteBalance();
-        return result.put("red", gains.red()).put("green", gains.green()).put("blue", gains.blue());
+        return result.put("red", gains.red()).put("green", gains.green()).put("blue", gains.blue())
+                .put(HIGHLIGHTS_ONLY, gains.highlightsOnly());
     }
 
     /**
      * Applies a validated partial calibration edit to a profile or the running configuration.
      *
      * @param config settings to edit
-     * @param edits  JSON object keyed by slider identifier, with each value in display units, or {@code null} for no edits
-     * @throws IllegalArgumentException if the payload contains an unsupported slider, an invalid value, or a white-balance edit owned by another instance
+     * @param edits  slider values in display units and an optional boolean highlight setting, or {@code null} for no edits
+     * @throws IllegalArgumentException for unsupported controls, invalid values, or white-balance edits owned by another instance
      */
     static void apply(Configuration config, JsonNode edits) {
         if (edits == null) {
@@ -125,13 +129,16 @@ final class ColorCorrectionPayload {
         if (!edits.isObject()) {
             throw new IllegalArgumentException("colorCorrection must be an object");
         }
-        boolean editGains = GAINS.stream().anyMatch(edits::has);
-        if (editGains && CommonUtility.isSingleDeviceOtherInstance()) {
+        boolean editWhiteBalance = edits.has(HIGHLIGHTS_ONLY) || GAINS.stream().anyMatch(edits::has);
+        if (editWhiteBalance && CommonUtility.isSingleDeviceOtherInstance()) {
             throw new IllegalArgumentException("White balance is controlled by the instance sending LED frames");
         }
         for (var entry : edits.properties()) {
             String id = entry.getKey();
             JsonNode value = entry.getValue();
+            if (HIGHLIGHTS_ONLY.equals(id) && value.isBoolean()) {
+                continue;
+            }
             Range range = RANGES.get(id);
             if (range == null || !value.isNumber() || !range.contains(value.asDouble())
                     || (GAINS.contains(id) && !value.isIntegralNumber())) {
@@ -151,9 +158,9 @@ final class ColorCorrectionPayload {
             if (!updated.isEmpty()) {
                 ColorCorrectionOptions.applyHsl(config, updated);
             }
-            if (editGains) {
+            if (editWhiteBalance) {
                 ColorCorrectionOptions.applyWhiteBalance(config, merged.path("red").asInt(),
-                        merged.path("green").asInt(), merged.path("blue").asInt());
+                        merged.path("green").asInt(), merged.path("blue").asInt(), merged.path(HIGHLIGHTS_ONLY).asBoolean());
             }
         }
     }

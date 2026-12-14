@@ -30,8 +30,8 @@ import javafx.scene.control.Label;
 import javafx.scene.input.InputEvent;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
-import javafx.scene.layout.HBox;
 import javafx.scene.layout.RowConstraints;
+import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
 import org.dpsoftware.FireflyLuciferin;
 import org.dpsoftware.LEDCoordinate;
@@ -87,7 +87,9 @@ public class ColorCorrectionDialogController {
     @FXML
     private Label whiteBalanceRedValue, whiteBalanceGreenValue, whiteBalanceBlueValue;
     @FXML
-    private HBox whiteBalanceSliders;
+    private StackPane whiteBalanceSliders;
+    @FXML
+    private CheckBox whiteBalanceHighlightsOnly;
     @FXML
     private RowConstraints whiteBalanceRow;
     private boolean updatingWhiteBalanceControls;
@@ -157,8 +159,8 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Initializes the color controls, keyboard navigation for the flipped sample slider,
-     * calibration preview, and latency-test listeners.
+     * Initializes the calibration controls, keyboard navigation, and latency test.
+     * The sample slider drives both the numeric readout and the temperature or grayscale shortcut.
      */
     @FXML
     protected void initialize() {
@@ -178,8 +180,11 @@ public class ColorCorrectionDialogController {
             }
             event.consume();
         });
-        hueMonitorValue.textProperty().bind(hueMonitorSlider.valueProperty()
-                .map(value -> ColorCorrectionOptions.sampleLabel((int) Math.round(value.doubleValue()))));
+        var samplePosition = hueMonitorSlider.valueProperty().map(value -> (int) Math.round(value.doubleValue()));
+        var sampleChannel = samplePosition.map(ColorCorrectionOptions::sampleChannel);
+        hueMonitorValue.textProperty().bind(samplePosition.map(ColorCorrectionOptions::sampleLabel));
+        whiteGreyLabel.textProperty().bind(sampleChannel.map(channel -> CommonUtility.getWord(
+                Color.GRAY.equals(channel) ? LabelKey.GREY_LABEL_CORRECTION : LabelKey.WHITE_LABEL_CORRECTION)));
         configureSliderRange(ColorCorrectionOptions.SATURATION, redSaturation, yellowSaturation, greenSaturation,
                 cyanSaturation, blueSaturation, magentaSaturation, saturation);
         configureSliderRange(ColorCorrectionOptions.LIGHTNESS, redLightness, yellowLightness, greenLightness,
@@ -191,21 +196,20 @@ public class ColorCorrectionDialogController {
             initListeners(redSaturation, yellowSaturation, greenSaturation, cyanSaturation, blueSaturation, magentaSaturation, saturation);
             initListeners(redLightness, yellowLightness, greenLightness, cyanLightness, blueLightness, magentaLightness, saturationLightness);
             initListeners(redHue, yellowHue, greenHue, cyanHue, blueHue, magentaHue, null);
-            hueMonitorSlider.valueProperty().addListener((_, _, _) -> updateSamplePreview());
-            hueMonitorSlider.setOnMouseReleased(_ -> updateSamplePreview());
+            samplePosition.addListener((_, _, position) -> updateSamplePreview(position, sampleChannel.getValue()));
+            hueMonitorSlider.setOnMouseReleased(_ -> updateSamplePreview(samplePosition.getValue(), sampleChannel.getValue()));
             whiteTemp.addEventFilter(KeyEvent.KEY_RELEASED, event -> {
                 if ((event.getCode() == KeyCode.RIGHT || event.getCode() == KeyCode.LEFT) && whiteTemp.isFocused()) {
                     setWhiteTemperature();
                 }
             });
             whiteTemp.setOnMouseReleased(_ -> setWhiteTemperature());
-            whiteGreyLabel.setOnMouseReleased(_ -> setWhiteGreyValue());
+            whiteGreyLabel.setOnMouseReleased(_ -> setWhiteGreyValue(sampleChannel.getValue()));
             whiteTemp.setValue(MainSingleton.getInstance().config.getWhiteTemperature() * 100);
             initWhiteBalanceControls();
             applyLabelClass(masterLabel, Constants.CSS_CLASS_LABEL);
             GuiSingleton.getInstance().selectedChannel = Color.BLACK;
             setPreviewSample(ColorCorrectionOptions.SAMPLE_SLIDER.neutral());
-            whiteGreyLabel.getStyleClass().add(Constants.CSS_SMALL_LINE_SPACING);
             String saturationLabel = CommonUtility.getWord(LabelKey.TC_FULL_SATURATION);
             for (String preset : ColorCorrectionOptions.SAMPLE_SATURATIONS) {
                 halfFullSaturation.getItems().add(preset.equals(Constants.RGB) ? preset : saturationLabel + " (" + preset + ")");
@@ -241,13 +245,14 @@ public class ColorCorrectionDialogController {
 
     /**
      * Draws the selected hue or gray level and highlights its calibration row.
+     *
+     * @param position  rounded position of the test slider
+     * @param reference calibration channel corresponding to the position
      */
-    private void updateSamplePreview() {
+    private void updateSamplePreview(int position, Color reference) {
         if (settingPreviewSample) {
             return;
         }
-        int position = (int) Math.round(hueMonitorSlider.getValue());
-        Color reference = ColorCorrectionOptions.sampleChannel(position);
         GuiSingleton gui = GuiSingleton.getInstance();
         if (gui.testImageSliderValue == position && reference.equals(gui.selectedChannel)) {
             return;
@@ -373,13 +378,15 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Set white or gray value
+     * Opens the grayscale preview for gray samples and the temperature preview for hues or full white.
+     *
+     * @param channel calibration channel at the current test slider position
      */
-    private void setWhiteGreyValue() {
-        if (whiteGreyLabel.getText().equals(CommonUtility.getWord(LabelKey.WHITE_LABEL_CORRECTION))) {
-            setWhiteTemperature();
-        } else {
+    private void setWhiteGreyValue(Color channel) {
+        if (Color.GRAY.equals(channel)) {
             setGreyLightness();
+        } else {
+            setWhiteTemperature();
         }
     }
 
@@ -394,7 +401,8 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Binds the slider readouts and enables live white-balance editing on the instance that sends the LED frames.
+     * Enables live RGB and highlight edits on the instance sending the LED frames.
+     * Switching modes keeps the current sample visible for comparison.
      */
     private void initWhiteBalanceControls() {
         // The instance that sends the combined frame owns the shared strip's calibration.
@@ -405,6 +413,11 @@ public class ColorCorrectionDialogController {
             whiteBalanceRow.setMaxHeight(0);
             return;
         }
+        GuiManager.createTooltip(LabelKey.TOOLTIP_WHITE_BALANCE_HIGHLIGHTS, whiteBalanceHighlightsOnly);
+        whiteBalanceHighlightsOnly.setOnAction(_ -> {
+            updateWhiteBalance();
+            showPreview(GuiSingleton.getInstance().selectedChannel);
+        });
         whiteBalanceRedValue.textProperty().bind(whiteBalanceRed.valueProperty().asString("%.0f%%"));
         whiteBalanceGreenValue.textProperty().bind(whiteBalanceGreen.valueProperty().asString("%.0f%%"));
         whiteBalanceBlueValue.textProperty().bind(whiteBalanceBlue.valueProperty().asString("%.0f%%"));
@@ -413,31 +426,33 @@ public class ColorCorrectionDialogController {
             slider.valueProperty().addListener((_, _, _) -> {
                 if (!updatingWhiteBalanceControls) {
                     updateWhiteBalance();
+                    showChannelPreview(ColorCorrectionOptions.SAMPLE_SLIDER.max());
                 }
             });
         }
     }
 
     /**
-     * Loads the RGB slider values while suppressing live calibration updates.
+     * Loads the RGB sliders and highlight checkbox while suppressing live calibration updates.
      *
-     * @param whiteBalance the active or restored RGB percentages to display
+     * @param whiteBalance the active or restored gains and mode to display
      */
     private void setWhiteBalanceControls(WhiteBalance whiteBalance) {
         updatingWhiteBalanceControls = true;
         whiteBalanceRed.setValue(whiteBalance.red());
         whiteBalanceGreen.setValue(whiteBalance.green());
         whiteBalanceBlue.setValue(whiteBalance.blue());
+        whiteBalanceHighlightsOnly.setSelected(whiteBalance.highlightsOnly());
         updatingWhiteBalanceControls = false;
     }
 
     /**
-     * Stores the current RGB gains in the active configuration and refreshes the white calibration preview.
+     * Stores the current RGB gains and highlight selection in the active configuration.
      */
     private void updateWhiteBalance() {
         Configuration config = MainSingleton.getInstance().config;
-        ColorCorrectionOptions.applyWhiteBalance(config, whiteBalanceRed.getValue(), whiteBalanceGreen.getValue(), whiteBalanceBlue.getValue());
-        showChannelPreview(ColorCorrectionOptions.SAMPLE_SLIDER.max());
+        ColorCorrectionOptions.applyWhiteBalance(config, whiteBalanceRed.getValue(), whiteBalanceGreen.getValue(),
+                whiteBalanceBlue.getValue(), whiteBalanceHighlightsOnly.isSelected());
     }
 
     /**
@@ -518,7 +533,7 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Set label class
+     * Highlights the active calibration row, sharing one label between white and gray samples.
      */
     private void setLabelClass() {
         if (GuiSingleton.getInstance().selectedChannel.equals(Color.RED)) {
@@ -536,13 +551,7 @@ public class ColorCorrectionDialogController {
         } else if (GuiSingleton.getInstance().selectedChannel.equals(Color.BLACK)) {
             applyLabelClass(masterLabel, Constants.CSS_CLASS_LABEL);
         } else if (GuiSingleton.getInstance().selectedChannel.equals(Color.WHITE) || GuiSingleton.getInstance().selectedChannel.equals(Color.GRAY)) {
-            if (GuiSingleton.getInstance().selectedChannel.equals(Color.WHITE)) {
-                whiteGreyLabel.setText(CommonUtility.getWord(LabelKey.WHITE_LABEL_CORRECTION));
-            } else {
-                whiteGreyLabel.setText(CommonUtility.getWord(LabelKey.GREY_LABEL_CORRECTION));
-            }
             applyLabelClass(whiteGreyLabel, Constants.CSS_CLASS_LABEL);
-            whiteGreyLabel.getStyleClass().add(Constants.CSS_SMALL_LINE_SPACING);
         }
     }
 

@@ -11,7 +11,7 @@
     <GridPane maxHeight="-Infinity" maxWidth="-Infinity" minHeight="-Infinity" minWidth="-Infinity" prefHeight="364.0"
               prefWidth="643.0">
         <columnConstraints>
-            <ColumnConstraints hgrow="SOMETIMES" prefWidth="60.0"/>
+            <ColumnConstraints hgrow="SOMETIMES" prefWidth="65.0"/>
             <ColumnConstraints hgrow="SOMETIMES" prefWidth="34.0"/>
             <ColumnConstraints hgrow="SOMETIMES" prefWidth="163.0"/>
             <ColumnConstraints hgrow="SOMETIMES" prefWidth="163.0"/>
@@ -28,7 +28,7 @@
             <RowConstraints vgrow="SOMETIMES"/>
             <RowConstraints vgrow="SOMETIMES"/>
             <RowConstraints prefHeight="35.0" vgrow="SOMETIMES"/>
-            <RowConstraints fx:id="whiteBalanceRow" prefHeight="44.0" vgrow="SOMETIMES"/>
+            <RowConstraints fx:id="whiteBalanceRow" prefHeight="57.0" vgrow="SOMETIMES"/>
             <RowConstraints prefHeight="25.0" vgrow="SOMETIMES"/>
         </rowConstraints>
         <padding>
@@ -42,51 +42,44 @@
         <Label fx:id="magentaLabel" text="%fxml.colorcorrection.magenta" wrapText="true" GridPane.rowIndex="6"/>
         <Label fx:id="masterLabel" text="%fxml.colorcorrection.saturation" wrapText="true" GridPane.rowIndex="7"/>
 
-        <Slider fx:id="redSaturation" blockIncrement="0.1" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="redSaturation" GridPane.columnIndex="2"
-                GridPane.rowIndex="1">
+        <Slider fx:id="redSaturation" blockIncrement="0.1" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="redSaturation" GridPane.columnIndex="2" GridPane.rowIndex="1">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="yellowSaturation" blockIncrement="0.1"
-                minorTickCount="0" showTickMarks="true" snapToTicks="true" styleClass="yellowSaturation"
-                GridPane.columnIndex="2" GridPane.rowIndex="2">
+        <Slider fx:id="yellowSaturation" blockIncrement="0.1" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="yellowSaturation" GridPane.columnIndex="2" GridPane.rowIndex="2">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="greenSaturation" blockIncrement="0.1" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="greenSaturation" GridPane.columnIndex="2"
-                GridPane.rowIndex="3">
+        <Slider fx:id="greenSaturation" blockIncrement="0.1" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="greenSaturation" GridPane.columnIndex="2" GridPane.rowIndex="3">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="cyanSaturation" blockIncrement="0.1" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="cyanSaturation" GridPane.columnIndex="2"
-                GridPane.rowIndex="4">
+        <Slider fx:id="cyanSaturation" blockIncrement="0.1" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="cyanSaturation" GridPane.columnIndex="2" GridPane.rowIndex="4">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="blueSaturation" blockIncrement="0.1" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="blueSaturation" GridPane.columnIndex="2"
-                GridPane.rowIndex="5">
+        <Slider fx:id="blueSaturation" blockIncrement="0.1" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="blueSaturation" GridPane.columnIndex="2" GridPane.rowIndex="5">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="magentaSaturation" blockIncrement="0.1"
-                minorTickCount="0" showTickMarks="true" snapToTicks="true" styleClass="magentaSaturation"
-                GridPane.columnIndex="2" GridPane.rowIndex="6">
+        <Slider fx:id="magentaSaturation" blockIncrement="0.1" minorTickCount="0" showTickMarks="true"
+                snapToTicks="true" styleClass="magentaSaturation" GridPane.columnIndex="2" GridPane.rowIndex="6">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="saturation" blockIncrement="0.1" minorTickCount="0"
-                prefWidth="181.0" showTickMarks="true" snapToTicks="true" styleClass="saturation"
-                GridPane.columnIndex="2" GridPane.rowIndex="7">
+        <Slider fx:id="saturation" blockIncrement="0.1" minorTickCount="0" prefWidth="181.0" showTickMarks="true"
+                snapToTicks="true" styleClass="saturation" GridPane.columnIndex="2" GridPane.rowIndex="7">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
@@ -104,51 +97,44 @@
                 </HBox.margin>
             </Button>
         </HBox>
-        <Slider fx:id="redLightness" blockIncrement="0.1" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="redLightness" GridPane.columnIndex="4"
-                GridPane.rowIndex="1">
+        <Slider fx:id="redLightness" blockIncrement="0.1" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="redLightness" GridPane.columnIndex="4" GridPane.rowIndex="1">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="yellowLightness" blockIncrement="0.1" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="yellowLightness" GridPane.columnIndex="4"
-                GridPane.rowIndex="2">
+        <Slider fx:id="yellowLightness" blockIncrement="0.1" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="yellowLightness" GridPane.columnIndex="4" GridPane.rowIndex="2">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="greenLightness" blockIncrement="0.1" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="greenLightness" GridPane.columnIndex="4"
-                GridPane.rowIndex="3">
+        <Slider fx:id="greenLightness" blockIncrement="0.1" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="greenLightness" GridPane.columnIndex="4" GridPane.rowIndex="3">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="cyanLightness" blockIncrement="0.1" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="cyanLightness" GridPane.columnIndex="4"
-                GridPane.rowIndex="4">
+        <Slider fx:id="cyanLightness" blockIncrement="0.1" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="cyanLightness" GridPane.columnIndex="4" GridPane.rowIndex="4">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="blueLightness" blockIncrement="0.1" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="blueLightness" GridPane.columnIndex="4"
-                GridPane.rowIndex="5">
+        <Slider fx:id="blueLightness" blockIncrement="0.1" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="blueLightness" GridPane.columnIndex="4" GridPane.rowIndex="5">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="magentaLightness" blockIncrement="0.1"
-                minorTickCount="0" showTickMarks="true" snapToTicks="true" styleClass="magentaLightness"
-                GridPane.columnIndex="4" GridPane.rowIndex="6">
+        <Slider fx:id="magentaLightness" blockIncrement="0.1" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="magentaLightness" GridPane.columnIndex="4" GridPane.rowIndex="6">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="saturationLightness" blockIncrement="0.1"
-                minorTickCount="0" showTickMarks="true" snapToTicks="true" styleClass="saturationLightness"
-                GridPane.columnIndex="4" GridPane.rowIndex="7">
+        <Slider fx:id="saturationLightness" blockIncrement="0.1" minorTickCount="0" showTickMarks="true"
+                snapToTicks="true" styleClass="saturationLightness" GridPane.columnIndex="4" GridPane.rowIndex="7">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
@@ -156,8 +142,8 @@
         <VBox alignment="CENTER" spacing="3.0" GridPane.columnIndex="1" GridPane.halignment="CENTER"
               GridPane.rowIndex="1" GridPane.rowSpan="8" GridPane.valignment="CENTER">
             <Slider fx:id="hueMonitorSlider" accessibleText="%tooltip.color.correction.hue.monitor.slider"
-                    minorTickCount="0" orientation="VERTICAL" prefHeight="260.0" prefWidth="21.0"
-                    scaleY="-1.0" snapToTicks="true" styleClass="sampleHue">
+                    minorTickCount="0" orientation="VERTICAL" prefHeight="260.0" prefWidth="21.0" scaleY="-1.0"
+                    snapToTicks="true" styleClass="sampleHue">
                 <VBox.margin>
                     <Insets/>
                 </VBox.margin>
@@ -188,8 +174,8 @@
                     <Insets left="2.0"/>
                 </HBox.margin>
             </Slider>
-            <Slider fx:id="greyChannel" blockIncrement="0.1" minorTickCount="0"
-                    prefWidth="270.0" showTickMarks="true" snapToTicks="true" styleClass="greyBar">
+            <Slider fx:id="greyChannel" blockIncrement="0.1" minorTickCount="0" prefWidth="270.0" showTickMarks="true"
+                    snapToTicks="true" styleClass="greyBar">
                 <HBox.margin>
                     <Insets left="10.0" right="3.0"/>
                 </HBox.margin>
@@ -197,54 +183,61 @@
         </HBox>
         <VBox prefWidth="60.0" GridPane.rowIndex="8">
             <Label fx:id="whiteGreyLabel" alignment="TOP_LEFT" contentDisplay="TOP" maxHeight="79.0" prefHeight="31.0"
-                   prefWidth="60.0" text="%fxml.misctab.whitetemp" wrapText="true">
+                   prefWidth="73.0" text="%fxml.misctab.whitetemp" wrapText="true">
                 <VBox.margin>
                     <Insets/>
                 </VBox.margin>
             </Label>
         </VBox>
-        <HBox fx:id="whiteBalanceSliders" alignment="CENTER_LEFT" spacing="14.0" styleClass="white-balance-panel"
-              GridPane.columnSpan="6" GridPane.rowIndex="9">
+        <StackPane fx:id="whiteBalanceSliders" alignment="TOP_LEFT" GridPane.columnSpan="6" GridPane.rowIndex="9">
             <GridPane.margin>
-                <Insets bottom="12.0" top="0.0"/>
+                <Insets bottom="14.0"/>
             </GridPane.margin>
-            <Label minHeight="-Infinity" minWidth="100.0" prefHeight="18.0" prefWidth="100.0"
-                   styleClass="white-balance-title" text="%fxml.colorcorrection.white.balance" wrapText="true"/>
-            <GridPane alignment="CENTER" hgap="12.0" HBox.hgrow="ALWAYS">
+            <GridPane alignment="CENTER" hgap="11.0" styleClass="white-balance-panel">
+                <StackPane.margin>
+                    <Insets top="8.0"/>
+                </StackPane.margin>
                 <columnConstraints>
-                    <ColumnConstraints percentWidth="33.3333"/>
-                    <ColumnConstraints percentWidth="33.3333"/>
-                    <ColumnConstraints percentWidth="33.3334"/>
+                    <ColumnConstraints hgrow="ALWAYS"/>
+                    <ColumnConstraints hgrow="ALWAYS"/>
+                    <ColumnConstraints hgrow="ALWAYS"/>
+                    <ColumnConstraints minWidth="-Infinity"/>
                 </columnConstraints>
-                <HBox alignment="CENTER_LEFT" spacing="5.0" GridPane.columnIndex="0">
-                    <Label minWidth="14.0" text="R"/>
+                <HBox alignment="CENTER_LEFT" spacing="4.0" GridPane.columnIndex="0">
+                    <Label minWidth="10.0" text="R"/>
                     <Slider fx:id="whiteBalanceRed" accessibleText="%fxml.colorcorrection.red" blockIncrement="1.0"
                             majorTickUnit="10.0" minorTickCount="9" snapToTicks="true" styleClass="redSaturation"
                             value="100.0" HBox.hgrow="ALWAYS"/>
                     <Label fx:id="whiteBalanceRedValue" alignment="CENTER_RIGHT" minWidth="36.0"/>
                 </HBox>
-                <HBox alignment="CENTER_LEFT" spacing="5.0" GridPane.columnIndex="1">
-                    <Label minWidth="14.0" text="G"/>
+                <HBox alignment="CENTER_LEFT" spacing="4.0" GridPane.columnIndex="1">
+                    <Label minWidth="10.0" text="G"/>
                     <Slider fx:id="whiteBalanceGreen" accessibleText="%fxml.colorcorrection.green" blockIncrement="1.0"
                             majorTickUnit="10.0" minorTickCount="9" snapToTicks="true" styleClass="greenSaturation"
                             value="100.0" HBox.hgrow="ALWAYS"/>
                     <Label fx:id="whiteBalanceGreenValue" alignment="CENTER_RIGHT" minWidth="36.0"/>
                 </HBox>
-                <HBox alignment="CENTER_LEFT" spacing="5.0" GridPane.columnIndex="2">
-                    <Label minWidth="14.0" text="B"/>
+                <HBox alignment="CENTER_LEFT" spacing="4.0" GridPane.columnIndex="2">
+                    <Label minWidth="10.0" text="B"/>
                     <Slider fx:id="whiteBalanceBlue" accessibleText="%fxml.colorcorrection.blue" blockIncrement="1.0"
                             majorTickUnit="10.0" minorTickCount="9" snapToTicks="true" styleClass="blueSaturation"
                             value="100.0" HBox.hgrow="ALWAYS"/>
                     <Label fx:id="whiteBalanceBlueValue" alignment="CENTER_RIGHT" minWidth="36.0"/>
                 </HBox>
+                <CheckBox fx:id="whiteBalanceHighlightsOnly" text="%fxml.colorcorrection.white.balance.highlights"
+                          GridPane.columnIndex="3"/>
                 <rowConstraints>
                     <RowConstraints/>
                 </rowConstraints>
             </GridPane>
-        </HBox>
-        <Slider fx:id="redHue" blockIncrement="2.0" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="redHueTestImage" GridPane.columnIndex="3"
-                GridPane.rowIndex="1">
+            <Label styleClass="white-balance-title" text="%fxml.colorcorrection.white.balance">
+                <StackPane.margin>
+                    <Insets left="8.0"/>
+                </StackPane.margin>
+            </Label>
+        </StackPane>
+        <Slider fx:id="redHue" blockIncrement="2.0" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="redHueTestImage" GridPane.columnIndex="3" GridPane.rowIndex="1">
             <opaqueInsets>
                 <Insets/>
             </opaqueInsets>
@@ -252,37 +245,32 @@
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="yellowHue" blockIncrement="2.0" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="yellowHueTestImage" GridPane.columnIndex="3"
-                GridPane.rowIndex="2">
+        <Slider fx:id="yellowHue" blockIncrement="2.0" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="yellowHueTestImage" GridPane.columnIndex="3" GridPane.rowIndex="2">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="greenHue" blockIncrement="2.0" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="greenHueTestImage" GridPane.columnIndex="3"
-                GridPane.rowIndex="3">
+        <Slider fx:id="greenHue" blockIncrement="2.0" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="greenHueTestImage" GridPane.columnIndex="3" GridPane.rowIndex="3">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="cyanHue" blockIncrement="2.0" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="cyanHueTestImage" GridPane.columnIndex="3"
-                GridPane.rowIndex="4">
+        <Slider fx:id="cyanHue" blockIncrement="2.0" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="cyanHueTestImage" GridPane.columnIndex="3" GridPane.rowIndex="4">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="blueHue" blockIncrement="2.0" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="blueHueTestImage" GridPane.columnIndex="3"
-                GridPane.rowIndex="5">
+        <Slider fx:id="blueHue" blockIncrement="2.0" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="blueHueTestImage" GridPane.columnIndex="3" GridPane.rowIndex="5">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>
         </Slider>
-        <Slider fx:id="magentaHue" blockIncrement="2.0" minorTickCount="0"
-                showTickMarks="true" snapToTicks="true" styleClass="magentaHueTestImage" GridPane.columnIndex="3"
-                GridPane.rowIndex="6">
+        <Slider fx:id="magentaHue" blockIncrement="2.0" minorTickCount="0" showTickMarks="true" snapToTicks="true"
+                styleClass="magentaHueTestImage" GridPane.columnIndex="3" GridPane.rowIndex="6">
             <padding>
                 <Insets left="2.0" right="2.0"/>
             </padding>

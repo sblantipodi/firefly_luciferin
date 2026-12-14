@@ -225,7 +225,41 @@ class ImageProcessorColorTest {
         assertEquals(input.b(), result.b(), 5.0f);
     }
 
-    // --- adjustWhiteBalance ---
+    /**
+     * Compares the legacy preview with highlight-only RGBW extraction using the active gamma.
+     */
+    @Test
+    void highlightPreviewSharesTheOutputThresholdAndLeavesGlobalPreviewUnchanged() {
+        mockedInstance.config.setBrightness(255);
+        mockedInstance.config.setColorMode(2);
+        mockedInstance.config.setWhiteBalance(new WhiteBalance(100, 92, 100));
+        var global = ColorUtilities.calculateRgbMode(230, 230, 230);
+        assertEquals(212, global.getWhite());
+
+        mockedInstance.config.setWhiteBalance(new WhiteBalance(100, 92, 100, true));
+        var threshold = ColorUtilities.calculateRgbMode(204, 204, 204);
+        assertEquals(156, threshold.getWhite());
+        var highlights = ColorUtilities.calculateRgbMode(230, 230, 230);
+        assertArrayEquals(new int[]{10, 0, 10, 193},
+                new int[]{highlights.getRed(), highlights.getGreen(), highlights.getBlue(), highlights.getWhite()});
+    }
+
+    /**
+     * Checks that an adaptive gamma change affects both the preview sample and the highlight threshold.
+     */
+    @Test
+    void highlightPreviewUsesTheCurrentAdaptiveGamma() {
+        mockedInstance.config.setBrightness(255);
+        mockedInstance.config.setEnableAutomaticGamma(true);
+        mockedInstance.config.setWhiteBalance(new WhiteBalance(100, 92, 100, true));
+        long previous = ImageProcessor.currentGammaAtomic.getAndSet(Double.doubleToLongBits(1.8));
+        try {
+            assertEquals(171, ColorUtilities.calculateRgbMode(204, 204, 204).getGreen());
+            assertEquals(202, ColorUtilities.calculateRgbMode(230, 230, 230).getGreen());
+        } finally {
+            ImageProcessor.currentGammaAtomic.set(previous);
+        }
+    }
 
     /**
      * Checks that the preview scales RGB before computing the white channel for each firmware color mode.

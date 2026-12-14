@@ -90,15 +90,16 @@ public final class ColorCorrectionOptions {
     }
 
     /**
-     * Applies the three requested white-balance gains.
+     * Applies the white-balance gains and mode together for the next LED frame.
      *
-     * @param config profile or running configuration to update
-     * @param red    percent of the red channel to retain
-     * @param green  percent of the green channel to retain
-     * @param blue   percent of the blue channel to retain
+     * @param config         profile or running configuration to update
+     * @param red            percent of red to retain at full intensity
+     * @param green          percent of green to retain at full intensity
+     * @param blue           percent of blue to retain at full intensity
+     * @param highlightsOnly whether to limit the correction to highlights
      */
-    public static void applyWhiteBalance(Configuration config, double red, double green, double blue) {
-        config.setWhiteBalance(new WhiteBalance((int) Math.round(red), (int) Math.round(green), (int) Math.round(blue)));
+    public static void applyWhiteBalance(Configuration config, double red, double green, double blue, boolean highlightsOnly) {
+        config.setWhiteBalance(new WhiteBalance((int) Math.round(red), (int) Math.round(green), (int) Math.round(blue), highlightsOnly));
     }
 
     /**
