@@ -230,7 +230,7 @@
                     <RowConstraints/>
                 </rowConstraints>
             </GridPane>
-            <Label styleClass="white-balance-title" text="%fxml.colorcorrection.white.balance">
+            <Label text="%fxml.colorcorrection.white.balance">
                 <StackPane.margin>
                     <Insets left="8.0"/>
                 </StackPane.margin>
