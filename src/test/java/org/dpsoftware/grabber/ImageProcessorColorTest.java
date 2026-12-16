@@ -21,11 +21,15 @@
 */
 package org.dpsoftware.grabber;
 
+import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.WhiteBalance;
+import org.dpsoftware.gui.GuiSingleton;
+import org.dpsoftware.gui.TestCanvas;
 import org.dpsoftware.gui.controllers.ColorCorrectionDialogController;
+import org.dpsoftware.gui.tc.RleVisualMapHandler;
 import org.dpsoftware.lut.CubeLutToneMap;
 import org.dpsoftware.utilities.ColorUtilities;
 import org.junit.jupiter.api.AfterEach;
@@ -37,6 +41,8 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import java.awt.*;
+import java.awt.image.BufferedImage;
+import java.util.LinkedHashMap;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -67,6 +73,89 @@ class ImageProcessorColorTest {
     @AfterEach
     void tearDown() {
         mockedMainSingleton.close();
+    }
+
+    /**
+     * Checks the same desktop pixels before, during and after calibration, including the cached
+     * canvas, live preview and RLE overlay. Only the visible test tiles exclude the black gap.
+     */
+    @Test
+    void testTileBordersAreExcludedOnlyWhileThePatternIsVisible() {
+        Configuration config = mockedInstance.config;
+        config.setCaptureMethod(Configuration.CaptureMethod.CPU.name());
+        config.setScreenResX(1920);
+        config.setScreenResY(1080);
+        config.setOsScaling(100);
+        config.setAutoDetectBlackBars(false);
+        config.setHueMap(ColorCorrectionDialogController.initHSLMap());
+        var screen = new BufferedImage(1920, 1080, BufferedImage.TYPE_INT_RGB);
+        var graphics = screen.createGraphics();
+        graphics.setColor(Color.WHITE);
+        graphics.fillRect(13, 23, 77, 57);
+        graphics.dispose();
+        var tile = new LEDCoordinate(10, 20, 80, 60, false, "Top");
+        var canvas = new TestCanvas();
+        var overlay = new RleVisualMapHandler(canvas);
+        canvas.setRleVisualMapHandler(overlay);
+        var gui = new GuiSingleton();
+        var grabber = new GrabberSingleton();
+        grabber.ledMatrix = new LinkedHashMap<>();
+        grabber.ledMatrix.put(1, tile);
+        try (var guiMock = Mockito.mockStatic(GuiSingleton.class);
+             var grabberMock = Mockito.mockStatic(GrabberSingleton.class)) {
+            guiMock.when(GuiSingleton::getInstance).thenReturn(gui);
+            grabberMock.when(GrabberSingleton::getInstance).thenReturn(grabber);
+            int whiteSum = 77 * 57 * 255;
+            ColorFloat fullZone = ImageProcessor.correctColors(whiteSum, whiteSum, whiteSum, 80 * 60, true);
+            assertEquals(fullZone, ImageProcessor.getColors(null, screen)[0]);
+            gui.testCanvas = canvas;
+            assertEquals(fullZone, ImageProcessor.getColors(null, screen)[0]);
+            canvas.setCaptureWindowVisible(true);
+            Color white = ImageProcessor.getColors(null, screen)[0].toColor();
+            assertEquals(Color.WHITE, white);
+            for (boolean highlights : new boolean[]{false, true}) {
+                assertEquals(new Color(255, 255, 230), new WhiteBalance(100, 100, 90, highlights).apply(white, 2.2));
+            }
+            gui.setShowLiveCapture(true);
+            assertEquals(fullZone, ImageProcessor.getColors(null, screen)[0]);
+            gui.setShowLiveCapture(false);
+            overlay.setRleOverlayOnlyMode(true);
+            assertEquals(fullZone, ImageProcessor.getColors(null, screen)[0]);
+            overlay.setRleOverlayOnlyMode(false);
+            canvas.setCaptureWindowVisible(false);
+            assertEquals(fullZone, ImageProcessor.getColors(null, screen)[0]);
+        }
+    }
+
+    /**
+     * Checks the 4K desktop at 125 percent scaling with a quarter-resolution GStreamer frame.
+     * The same scratch rectangle serves every LED and is only needed for a visible pattern.
+     */
+    @Test
+    void testTileSamplingMapsCanvasPixelsToTheResampledFrame() {
+        Configuration config = mockedInstance.config;
+        config.setCaptureMethod(Configuration.CaptureMethod.DDUPL_DX12.name());
+        config.setScreenResX(3840);
+        config.setScreenResY(2160);
+        config.setOsScaling(125);
+        GuiSingleton gui = new GuiSingleton();
+        gui.testCanvas = new TestCanvas();
+        gui.testCanvas.setCaptureWindowVisible(true);
+        try (var guiMock = Mockito.mockStatic(GuiSingleton.class)) {
+            guiMock.when(GuiSingleton::getInstance).thenReturn(gui);
+            var tile = new LEDCoordinate(2208, 1988, 96, 172, false, "Bottom right");
+            var sampling = TestImageSampling.forFrame(config, 960, 540);
+            Rectangle bounds = sampling.interior(tile);
+            assertEquals(new Rectangle(555, 500, 19, 38), bounds);
+            var small = new LEDCoordinate(3828, 2148, 12, 12, false, "Bottom right");
+            assertSame(bounds, sampling.interior(small));
+            assertEquals(new Rectangle(959, 539, 1, 1), bounds);
+            gui.testCanvas.setCaptureWindowVisible(false);
+            assertNull(TestImageSampling.forFrame(config, 960, 540));
+            gui.testCanvas.setCaptureWindowVisible(true);
+            config.setCaptureMethod(Configuration.CaptureMethod.WIN_USB_VIDEO.name());
+            assertNull(TestImageSampling.forFrame(config, 960, 540));
+        }
     }
 
     @Test

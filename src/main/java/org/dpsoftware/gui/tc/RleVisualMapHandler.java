@@ -63,7 +63,7 @@ public class RleVisualMapHandler {
     private final TestCanvas tc;
     private Rectangle2D rleOverlayXBounds;
     private Rectangle2D rleOverlayPanelBounds;
-    private boolean rleOverlayOnlyMode;
+    private volatile boolean rleOverlayOnlyMode;
     private double rleOverlayYOffset = 0;
     private Timeline rleOverlayAnimation;
 

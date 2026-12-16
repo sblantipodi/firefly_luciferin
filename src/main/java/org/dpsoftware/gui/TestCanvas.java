@@ -141,9 +141,9 @@ public class TestCanvas {
     }
 
     /**
-     * Show a canvas containing a test image for the LED Matrix in use
+     * Shows the test image for the active LED matrix and publishes its visibility to capture threads.
      *
-     * @param e event
+     * @param e input event from the settings window
      */
     public void buildAndShowTestImage(InputEvent e) {
         StorageManager sm = new StorageManager();
@@ -187,7 +187,8 @@ public class TestCanvas {
         stageX = settingStage.getX();
         stageY = settingStage.getY();
         stage = new Stage();
-        stage.showingProperty().addListener((_, _, showing) -> captureWindowVisible = showing);
+        stage.showingProperty().addListener((_, _, showing) -> captureWindowVisible = showing && !stage.isIconified());
+        stage.iconifiedProperty().addListener((_, _, iconified) -> captureWindowVisible = stage.isShowing() && !iconified);
         stage.initOwner(settingStage);
         stage.initStyle(StageStyle.TRANSPARENT);
         stage.initModality(Modality.NONE);
@@ -316,7 +317,8 @@ public class TestCanvas {
     }
 
     /**
-     * Draw tiles
+     * Draws the LED layout or a uniform calibration color inside the same tile borders.
+     * Active calibration tiles omit text and editing handles to keep their interiors uniform.
      *
      * @param conf            stored config
      * @param ledMatrix       led matrix
@@ -343,6 +345,9 @@ public class TestCanvas {
                 int taleBorder = drawTile(conf, saturationToUse, numbersList, ledNumWithOffset, x, y, width, height, colorToUse, coordinate, sample);
                 // draw LED rectangle
                 gc.fillRect(x + taleBorder, y + taleBorder, width - taleBorder, height - taleBorder);
+                if (sample != null && coordinate.isActive()) {
+                    return;
+                }
                 // draw LED num
                 gc.setFill(Color.WHITE);
                 Font currentFont = gc.getFont();
@@ -514,7 +519,7 @@ public class TestCanvas {
     }
 
     /**
-     * Draws a test-pattern tile for one LED and marks the strip endpoints.
+     * Prepares the fill for one tile, marking strip endpoints only in the LED layout.
      *
      * @param conf             configuration supplying the monitor resolution
      * @param saturationToUse  saturation preset used by the test pattern
@@ -568,10 +573,10 @@ public class TestCanvas {
                     );
                     gc.setFill(javafxRainbowColor);
                 }
+                drawFirstAndLastLed(numbersList, ledNumWithOffset);
             } else {
                 gc.setFill(sample);
             }
-            drawFirstAndLastLed(numbersList, ledNumWithOffset);
         }
         return taleBorder;
     }

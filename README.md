@@ -12,7 +12,7 @@ fireflies and glow worms. That's the inspiration behind the names Firefly Lucife
 
 **Control it from your desktop, phone, or AI assistant.**
 
-<img align="right" width="100" height="100" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/luciferin_logo.png">
+<a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Quick-start"><img alt="Luciferin logo" align="right" width="100" height="100" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/luciferin_logo.png"></a>
 
 [![Web Installer](https://img.shields.io/website/https/sblantipodi.github.io/glow_worm_luciferin.svg?label=Web%20Installer&down_color=red&down_message=offline&up_color=4bc51d&up_message=online&logo=data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAAIAAAACACAMAAAD04JH5AAAAD1BMVEUAAAD%2F%2F%2F%2F%2F%2F%2F%2F%2FVyL%2F%2F%2F8bK2t7AAAAA3RSTlMAARYXuUDOAAAAhklEQVR42u3WyQ2AMAwEQAz9lxxCCRCuONHse2XPy3JsS98EAAAAAAAAQDpAfLywAgAADAuoJ716dw4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAwgLcCAACQH%2FB3AAAAAAAAAPoDWovrxYdjBwAAmA7QerAKAADANICnD0sBAADIDjgAPijZuQgZskEAAAAASUVORK5CYII%3D)](https://sblantipodi.github.io/glow_worm_luciferin)
 [![Wiki](https://img.shields.io/website/https/sblantipodi.github.io/glow_worm_luciferin.svg?label=Wiki&down_color=red&down_message=offline&up_color=4bc51d&up_message=online&logo=read-the-docs
@@ -92,15 +92,15 @@ When a desktop environment is available, the dedicated desktop interface provide
 while the web interface remains accessible.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/settings_1.png">
+  <a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Quick-start#6-configure-the-source-controller-and-layout"><img alt="Firefly LED layout and network settings" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/settings_1.png"></a>
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/settings_2.png">
+  <a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Surround-lighting-with-satellites"><img alt="Firefly lighting settings and the Manage Satellites dialog" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/settings_2.png"></a>
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/settings_3.png">
+  <a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Multi-monitor-support"><img alt="Firefly capture and device settings with the multi-monitor menu open" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/settings_3.png"></a>
 </p>
 
 [<img src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/test_image_anim_color.gif?raw=true">](https://youtu.be/j7IV9rQr7J8)
@@ -118,7 +118,7 @@ PCB**](https://github.com/sblantipodi/firefly_luciferin/wiki/Ready-to-print-PCB)
 
 The Luciferin Official PCB requires a "D1 Mini format" board. With the new [**Luciferin Module for the Official PCB**](https://github.com/sblantipodi/firefly_luciferin/wiki/Ready-to-print-PCB#luciferin-module-for-the-official-pcb), you can use a smaller board, opening up more upgrade possibilities without the need to replace the PCB or redo any soldering or cabling.
 
-<img src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/pcb_noeth.jpg?raw=true">
+<a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Ready-to-print-PCB#luciferin-module-for-the-official-pcb"><img alt="Luciferin module for the official PCB" src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/pcb_noeth.jpg?raw=true"></a>
 
 Explore [**other compatible hardware**](https://github.com/sblantipodi/firefly_luciferin/wiki/Compatible-Hardware), including
 **supported prebuilt ready-to-use controllers**.
@@ -133,7 +133,7 @@ Depending on your operating system and hardware, supported technologies include
 **DirectX 12, OpenGL, Vulkan, Nvidia CUDA, Intel GPU acceleration, AMD ROCm HIP, SIMD (AVX, AVX2 and AVX512)**.
 
 <p align="center">
-  <img alt="Capture and LED controller frame rates" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/info_screen.png">
+  <a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Very-fast-capture#capture-and-controller-frame-rates"><img alt="Capture and LED controller frame rates" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/info_screen.png"></a>
 </p>
 
 The FPS view shows how fast Firefly captures frames and how fast your LED controller processes them. For consistent
@@ -156,10 +156,10 @@ your phone.
 - **Firefly Luciferin**: besides the desktop app, it now offers its own web interface for full control from your phone
   or any browser.
 
-<img align="center" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/web_interface.jpg?raw=true">  
+<a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Remote-Access#glow-worm-luciferin-web-interface"><img alt="Glow Worm Luciferin web interface" align="center" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/web_interface.jpg?raw=true"></a>
 <p> </p>   
 
-<img align="center" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/web_interface_ff.jpg?raw=true">
+<a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Remote-Access#firefly-luciferin-web-interface"><img alt="Firefly Luciferin web interface" align="center" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/web_interface_ff.jpg?raw=true"></a>
 <p> </p>  
 
 ## Home Assistant integration
@@ -167,7 +167,7 @@ your phone.
 Luciferin can be easily integrated
 in [Home Assistant](https://github.com/sblantipodi/firefly_luciferin/wiki/Home-Automation-configs).  
 <br>
-<img align="center" src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/ha_luciferin.jpg?raw=true">
+<a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Home-Automation-configs#home-assistant-integration"><img alt="Luciferin controls in Home Assistant" align="center" src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/ha_luciferin.jpg?raw=true"></a>
 
 Thanks to Matter over WiFi it can be easily integrated with Google Home and Alexa.
 
@@ -177,7 +177,7 @@ Thanks to Matter over WiFi, Luciferin integrates with the major smart home ecosy
 local protocol.
 
 <p align="center">
-  <img alt="Capture and LED controller frame rates" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/matter.jpg">
+  <a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Home-Automation-configs#matter"><img alt="Matter smart home integration" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/matter.jpg"></a>
 </p>
 
 Control your lighting through Alexa, Google Home, Apple Home, Smarthings and others.
@@ -186,7 +186,7 @@ Control your lighting through Alexa, Google Home, Apple Home, Smarthings and oth
 
 [**Luciferin’s rendering pipeline**](https://github.com/sblantipodi/firefly_luciferin/wiki/Color-Grading-(Hue-Saturation-and-Lightness-tuning)) is built for precision and visual fidelity. Floating-point processing delivers smoother gradients, minimizes rounding artifacts, and maintains consistent color transformations throughout the pipeline.
 
-<img alt="Color transitions with higher-precision processing" src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/adaptive_gamma_8_32bit.gif?raw=true">
+<a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Color-Grading-(Hue-Saturation-and-Lightness-tuning)#advanced-rendering-pipeline"><img alt="Color transitions with higher-precision processing" src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/adaptive_gamma_8_32bit.gif?raw=true"></a>
 
 ## HDR to SDR tonemap with LUT (Lookup Table)
 
@@ -196,15 +196,15 @@ severely washed out, with reduced contrast and inaccurate brightness.
 TV or monitor can display a wider brightness range than an LED strip. [**HDR to SDR tone mapping**](https://github.com/sblantipodi/firefly_luciferin/wiki/HDR-to-SDR-and-LUT
 ) adapts that range so the lighting keeps useful detail and colors instead of looking too dark or washed out.
 
-<img src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/hdr_sdr_tonemap.gif">
+<a href="https://github.com/sblantipodi/firefly_luciferin/wiki/HDR-to-SDR-and-LUT"><img alt="HDR to SDR tone mapping comparison" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/hdr_sdr_tonemap.gif"></a>
 
 ## Smoothing and Frame Generation
 
 [**Luciferin’s Smoothing**](https://github.com/sblantipodi/firefly_luciferin/wiki/Smoothing-color-transitions) combines frame generation and Exponential Moving Average to create smoother LED color transitions and reduce flickering with both PC and HDMI capture, offering customizable settings to balance fluidity, responsiveness, and system load.
 
-<img align="center" src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/ema_framegen.png?raw=true">
+<a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Smoothing-color-transitions#multi-frame-generation-using-linear-interpolation"><img alt="Linear interpolation for frame generation" align="center" src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/ema_framegen.png?raw=true"></a>
 
-<img align="center" src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/ema.png?raw=true">
+<a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Smoothing-color-transitions#exponential-moving-average-ema"><img alt="Exponential moving average for smoothing color transitions" align="center" src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/ema.png?raw=true"></a>
 
 ## AI Agents and MCP (Model Context Protocol)
 
@@ -212,13 +212,13 @@ TV or monitor can display a wider brightness range than an LED strip. [**HDR to 
 Use your preferred MCP-compatible AI client to control lighting, adjust settings, and check connected devices through natural language.
 This lets you integrate Firefly into your AI workflows and automate lighting tasks directly from your assistant.
 
-<img src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/mcpserver.jpg?raw=true">
+<a href="https://github.com/sblantipodi/firefly_luciferin/wiki/MCP-and-AI-Agents"><img alt="Firefly Luciferin MCP server" src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/mcpserver.jpg?raw=true"></a>
 
 ## Aspect Ratio
 
 [**Automatic aspect ratio**](https://github.com/sblantipodi/firefly_luciferin/wiki/Aspect-ratio) settings keep the LEDs focused on the picture instead of black bars. They apply to both **PC screen capture and HDMI capture**, such as a widescreen movie on a TV.
 
-<img src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/asect_ratio.jpg?raw=true">  
+<a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Aspect-ratio#auto-aspect-ratio-detection"><img alt="Automatic aspect ratio detection" src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/asect_ratio.jpg?raw=true"></a>
 
 ## Web Installer and automatic updates
 
@@ -232,7 +232,7 @@ firmware**.
 Firefly can update the firmware on connected controllers **over the air (OTA) via Wi-Fi**. See the [**update
 guide**](https://github.com/sblantipodi/firefly_luciferin/wiki/Luciferin-update-management) for details.
 
-[![Glow Worm Luciferin Web Installer showing the Full and Light firmware options](https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/web_installer.jpg)](https://sblantipodi.github.io/glow_worm_luciferin/)
+[![Glow Worm Luciferin Web Installer showing the Full and Light firmware options](https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/web_installer.jpg)](https://sblantipodi.github.io/glow_worm_luciferin/)
 
 ## Development & AI
 

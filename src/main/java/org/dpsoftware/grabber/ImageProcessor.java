@@ -108,12 +108,11 @@ public class ImageProcessor {
     }
 
     /**
-     * Screen Capture and analysis
+     * Captures a desktop frame and averages each LED zone, excluding the borders of visible test tiles.
      *
-     * @param robot an AWT Robot instance for screen capture.
-     *              One instance every three threads seems to be the hot spot for performance.
-     * @param image screenshot image
-     * @return array of LEDs containing the avg color to be displayed on the LED strip
+     * @param robot desktop capture source when using AWT and no image is supplied
+     * @param image optional frame to process in place of a new desktop capture
+     * @return corrected floating-point colors in LED matrix order
      */
     public static ColorFloat[] getColors(Robot robot, BufferedImage image) {
         // Choose between CPU and GPU acceleration
@@ -135,12 +134,21 @@ public class ImageProcessor {
                 GrabberSingleton.getInstance().ledMatrix = MainSingleton.getInstance().config.getLedMatrixInUse(MainSingleton.getInstance().config.getDefaultLedMatrix());
             }
         }
-        int osScaling = MainSingleton.getInstance().config.getOsScaling();
+        Configuration config = MainSingleton.getInstance().config;
+        int osScaling = config.getOsScaling();
+        BufferedImage screen = GrabberSingleton.getInstance().screen;
+        TestImageSampling testImage = TestImageSampling.forFrame(config, screen.getWidth(), screen.getHeight());
         ColorFloat[] ledsFloat = new ColorFloat[GrabberSingleton.getInstance().ledMatrix.size()];
         // We need an ordered collection so no parallelStream here
-        GrabberSingleton.getInstance().ledMatrix.forEach((key, value) ->
-                ledsFloat[key - 1] = getAverageColor(value, osScaling)
-        );
+        if (testImage == null) {
+            GrabberSingleton.getInstance().ledMatrix.forEach((key, value) ->
+                    ledsFloat[key - 1] = getAverageColor(value, osScaling));
+        } else {
+            GrabberSingleton.getInstance().ledMatrix.forEach((key, value) -> {
+                Rectangle tile = testImage.interior(value);
+                ledsFloat[key - 1] = averageRegion(screen, tile.x, tile.y, tile.width, tile.height, value.isActive());
+            });
+        }
         averageOnAllLeds(ledsFloat);
         return ledsFloat;
     }
@@ -462,18 +470,14 @@ public class ImageProcessor {
     }
 
     /**
-     * Get the average color from the screen buffer section captured by a screenshot as ColorFloat.
+     * Averages the configured LED zone in a desktop frame or power-saving screenshot.
      *
      * @param ledCoordinate        led X,Y coordinates
      * @param osScaling            OS scaling percentage
      * @param getAverageScreenshot if the buffer comes from a screenshot, apply os scaling
-     * @return the average color as ColorFloat
+     * @return the corrected average color, or black for an inactive LED
      */
     public static ColorFloat getAverageColor(LEDCoordinate ledCoordinate, int osScaling, boolean getAverageScreenshot) {
-        int r = 0, g = 0, b = 0;
-        int pickNumber = 0;
-        int width = GrabberSingleton.getInstance().screen.getWidth() - 1;
-        int height = GrabberSingleton.getInstance().screen.getHeight() - 1;
         int xCoordinate;
         int yCoordinate;
         if (getAverageScreenshot || MainSingleton.getInstance().config.getCaptureMethod().equals(Configuration.CaptureMethod.CPU.name())) {
@@ -483,19 +487,39 @@ public class ImageProcessor {
             xCoordinate = ledCoordinate.getX();
             yCoordinate = ledCoordinate.getY();
         }
-        // We start with a negative offset
-        for (int x = 0; x < ledCoordinate.getWidth(); x++) {
-            for (int y = 0; y < ledCoordinate.getHeight(); y++) {
+        return averageRegion(GrabberSingleton.getInstance().screen, xCoordinate, yCoordinate,
+                ledCoordinate.getWidth(), ledCoordinate.getHeight(), ledCoordinate.isActive());
+    }
+
+    /**
+     * Averages a rectangle already expressed in captured pixels and applies the capture corrections.
+     *
+     * @param screen       captured desktop image
+     * @param xCoordinate  first column to sample
+     * @param yCoordinate  first row to sample
+     * @param regionWidth  number of columns to sample
+     * @param regionHeight number of rows to sample
+     * @param active       whether the LED is enabled
+     * @return the corrected average color, or black for an inactive LED
+     */
+    private static ColorFloat averageRegion(BufferedImage screen, int xCoordinate, int yCoordinate,
+                                            int regionWidth, int regionHeight, boolean active) {
+        int r = 0, g = 0, b = 0;
+        int pickNumber = 0;
+        int width = screen.getWidth() - 1;
+        int height = screen.getHeight() - 1;
+        for (int x = 0; x < regionWidth; x++) {
+            for (int y = 0; y < regionHeight; y++) {
                 int offsetX = (xCoordinate + x);
                 int offsetY = (yCoordinate + y);
-                int rgb = GrabberSingleton.getInstance().screen.getRGB(Math.min(offsetX, width), Math.min(offsetY, height));
+                int rgb = screen.getRGB(Math.min(offsetX, width), Math.min(offsetY, height));
                 r += (rgb >> 16) & 0xFF;
                 g += (rgb >> 8) & 0xFF;
                 b += rgb & 0xFF;
                 pickNumber++;
             }
         }
-        return correctColors(r, g, b, pickNumber, ledCoordinate.isActive());
+        return correctColors(r, g, b, pickNumber, active);
     }
 
     /**
