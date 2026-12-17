@@ -244,10 +244,8 @@ public class NetworkSingleton {
 
     /**
      * Computes RLE-encoded group entries from an LED matrix annotated with leader/follower flags.
-     * This is the single source of truth for RLE grouping: {@link #builtRleLeaders} uses it to
-     * decide whether RLE compression is worth it, and the caller reuses the same result to build
-     * the wire payload (see {@link org.dpsoftware.network.tcpUdp.UdpClient#buildRleGroupMap}), so
-     * the grouping/encoding pass never runs twice for the same matrix.
+     * {@link #builtRleLeaders} uses these entries to estimate compression, and the USB
+     * encoder reuses them when building the wire payload. GlowStream sends each LED directly.
      * Example: [3x3],[1x8],[6x3] -> take the first 3 colors and expand each to 3 LEDs, then take 1 color and expand it to 8 LEDs,
      * then take the last 6 colors and expand each to 3 LEDs
      *
@@ -304,7 +302,7 @@ public class NetworkSingleton {
      * crossing the strip ends contributes one color at each end.
      *
      * @param config source of the capture matrix, orientation and starting offset
-     * @param leds colors in transmission order, shared by USB and UDP
+     * @param leds colors in transmission order
      * @return physical leader flags and their RLE entries, shared as read-only data
      */
     private static RleLeadersResult staticGroups(Configuration config, Color[] leds) {
@@ -337,7 +335,7 @@ public class NetworkSingleton {
     /**
      * Reuses the last static layout only if every physical boundary still
      * matches. Checking the flags also detects edits made in place to the
-     * capture matrix. Both transports always read colors from the current frame.
+     * capture matrix. The encoder always reads colors from the current frame.
      *
      * @param followers new strip-order flags, owned by this method after the call
      * @return the shared layout, with no reference to frame colors
@@ -358,7 +356,8 @@ public class NetworkSingleton {
     }
 
     /**
-     * Selects the LED grouping and computes its RLE entries. Dynamic compression
+     * Selects the serial encoder's LED grouping and computes its RLE entries.
+     * GlowStream sends each physical LED directly and skips this method. Dynamic compression
      * groups consecutive equal colors and falls back to one color per LED when
      * the estimated encoded size exceeds the original color data. With dynamic
      * compression disabled, the configured groups follow the strip orientation
@@ -410,10 +409,10 @@ public class NetworkSingleton {
         // If leaders + RLE map entries overhead exceeds the physical LED count, RLE compression costs
         // more than it saves: disable it by making every LED a leader (uncompressed, always correct).
         boolean wirelessStream = MainSingleton.getInstance().config.isWirelessStream();
-        // we assume 9 byte for 1 led on UDP, 3 byte for Serial
+        // The wireless estimate reflects the former text format. GlowStream bypasses RLE.
         int ledTot = leds.length * (wirelessStream ? 9 : 3);
         int leadersTot = totalLeadersCounted * (wirelessStream ? 9 : 3);
-        int rleEntriesTot = rleEntries.size() * (wirelessStream ? 4 : 2); // rle map is a string when using UDP
+        int rleEntriesTot = rleEntries.size() * (wirelessStream ? 4 : 2);
         if ((leadersTot + rleEntriesTot) > ledTot) {
             return allLeaders(leds.length);
         }
@@ -489,9 +488,7 @@ public class NetworkSingleton {
     /**
      * Read-only layout of the physical LED strip. Static layouts can be reused
      * across frames, so callers must leave the matrix, flags and entries unchanged.
-     * Callers (e.g. {@link org.dpsoftware.network.tcpUdp.UdpClient})
-     * must reuse {@link #rleEntries()} to build the wire payload instead of recomputing the grouping,
-     * since the grouping/RLE-encoding pass already ran once inside {@link #builtRleLeaders}.
+     * The USB encoder reuses {@link #rleEntries()} computed by {@link #builtRleLeaders}.
      *
      * @param ledMatrix  LED matrix annotated with leader/follower flags
      * @param rleEntries pre-computed RLE entries, each one is {count, size}

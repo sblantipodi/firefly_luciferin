@@ -75,7 +75,7 @@ an installation without a desktop leaves more memory available for capture and p
 You can **download the Firefly Luciferin installer for Windows or
 Linux [here](https://github.com/sblantipodi/firefly_luciferin/releases)**.  
 The Linux version is also available on **[Flathub](https://flathub.org/apps/org.dpsoftware.FireflyLuciferin)**
-and **[Snap Store](https://snapcraft.io/fireflyluciferin)**.
+and **[Snap Store](https://snapcraft.io/fireflyluciferin)** with full support for Pipewire and Wayland.
 
 **Glow Worm Luciferin firmware can be flashed on your device using the**  
 [![Web Installer](https://img.shields.io/website/https/sblantipodi.github.io/glow_worm_luciferin.svg?label=Web%20Installer&down_color=red&down_message=offline&up_color=4bc51d&up_message=online&logo=data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAAIAAAACACAMAAAD04JH5AAAAD1BMVEUAAAD%2F%2F%2F%2F%2F%2F%2F%2F%2FVyL%2F%2F%2F8bK2t7AAAAA3RSTlMAARYXuUDOAAAAhklEQVR42u3WyQ2AMAwEQAz9lxxCCRCuONHse2XPy3JsS98EAAAAAAAAQDpAfLywAgAADAuoJ716dw4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAwgLcCAACQH%2FB3AAAAAAAAAPoDWovrxYdjBwAAmA7QerAKAADANICnD0sBAADIDjgAPijZuQgZskEAAAAASUVORK5CYII%3D)](https://sblantipodi.github.io/glow_worm_luciferin)
@@ -108,7 +108,11 @@ while the web interface remains accessible.
 #### (click the image above to watch it on YouTube)
 
 ## Luciferin Official PCB
-Unlike other prebuilt boards (which are also compatible with Luciferin), **the official PCB is upgradable!***
+
+Luciferin works perfectly fine with your current hardware, but if you prefer, you can also consider building the
+official PCB.
+
+Unlike other prebuilt boards (which are also compatible with Luciferin), **the official PCB is upgradable!**
 
 <a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Ready-to-print-PCB"><img src="https://github.com/sblantipodi/glow_worm_luciferin/blob/master/assets/CAD_schematics/luciferin_official_pcb/img/PCB_front.jpg?raw=true"></a>  
 <a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Ready-to-print-PCB"><img src="https://github.com/sblantipodi/glow_worm_luciferin/blob/master/assets/CAD_schematics/luciferin_official_pcb/img/pre_after.jpg?raw=true"></a>
@@ -182,9 +186,19 @@ local protocol.
 
 Control your lighting through Alexa, Google Home, Apple Home, Smarthings and others.
 
-## Advanced rendering pipeline
+## GlowStream advanced rendering pipeline
 
-[**Luciferin’s rendering pipeline**](https://github.com/sblantipodi/firefly_luciferin/wiki/Color-Grading-(Hue-Saturation-and-Lightness-tuning)) is built for precision and visual fidelity. Floating-point processing delivers smoother gradients, minimizes rounding artifacts, and maintains consistent color transformations throughout the pipeline.
+<p align="center">
+  <a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Lossless-compression-and-overlay"><img alt="GlowStream" src="https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/gs1.png"></a>
+</p>
+
+[**Luciferin’s rendering
+pipeline**](https://github.com/sblantipodi/firefly_luciferin/wiki/Color-Grading-(Hue-Saturation-and-Lightness-tuning))
+is built for precision, visual fidelity, and **full HDR support**. Floating-point processing delivers smoother
+gradients, minimizes rounding artifacts, and keeps color transformations consistent from capture to LED.
+
+Once colors are computed, **GlowStream**, Luciferin's streaming protocol, carries them to your LEDs as fast as possible,
+keeping **latency low**, **frame pacing steady**, and **frame rates high**.
 
 <a href="https://github.com/sblantipodi/firefly_luciferin/wiki/Color-Grading-(Hue-Saturation-and-Lightness-tuning)#advanced-rendering-pipeline"><img alt="Color transitions with higher-precision processing" src="https://github.com/sblantipodi/firefly_luciferin/blob/master/data/img/adaptive_gamma_8_32bit.gif?raw=true"></a>
 
@@ -233,6 +247,31 @@ Firefly can update the firmware on connected controllers **over the air (OTA) vi
 guide**](https://github.com/sblantipodi/firefly_luciferin/wiki/Luciferin-update-management) for details.
 
 [![Glow Worm Luciferin Web Installer showing the Full and Light firmware options](https://raw.githubusercontent.com/sblantipodi/firefly_luciferin/master/data/img/web_installer.jpg)](https://sblantipodi.github.io/glow_worm_luciferin/)
+
+## Why doesn't Luciferin support WLED?
+
+This is a question that comes up often online, so here is a clear answer. **WLED is an excellent firmware**, backed by a
+great community.  
+It is designed as a **universal LED controller**, with hundreds of features that go well beyond dynamic ambient
+lighting.
+
+Luciferin takes the opposite approach: **Glow Worm does one thing, and does it in a tailor-made way**. This allows
+Luciferin to:
+
+- **evolve the protocol freely**, without the constraints of a large installed base that has nothing to do with ambient
+  lighting, whenever security, speed, or new technologies call for it.
+- **optimize the protocol and the streaming pipeline** specifically for ambient lighting.
+- **quickly adopt new hardware** and new networking and security features.
+- offer a **one-click Web Installer** and **automatic updates**.
+
+Glow Worm runs on the same hardware as WLED, so **there is no need to buy anything new**: if you already have a
+compatible controller, you can flash Glow Worm on it in a few clicks with the [**Web
+Installer**](https://sblantipodi.github.io/glow_worm_luciferin/). See the [**compatible
+hardware**](https://github.com/sblantipodi/firefly_luciferin/wiki/Compatible-Hardware) list for details.
+
+If you need a general-purpose controller for effects and automations, WLED remains a great choice.  
+If your goal is **responsive ambient lighting that is easy to maintain**, Luciferin is built for exactly that, with
+**purpose-built features** you won't find in a general-purpose firmware.
 
 ## Development & AI
 

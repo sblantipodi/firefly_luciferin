@@ -288,7 +288,7 @@ public class Constants {
      */
     public static final int SERIAL_PARAMS = 26;
     /**
-     * Maximum RLE entries per frame accepted by Glow Worm over USB and UDP.
+     * Maximum RLE entries per frame accepted by Glow Worm over USB.
      */
     public static final int MAX_RLE_ENTRIES = 250;
     public static final String STOP_STR = "STOP";
@@ -452,17 +452,6 @@ public class Constants {
     public static final String UDP_DEVICE_NAME_STATIC = "DNStatic";
     public static final String UDP_PONG = "PONG";
     public static final int DEFAULT_UDP_TRAFFIC_CLASS = 160;
-    public static final int UDP_CHUNK_SIZE = 140; // this value must match with the one in Glow Worm Luciferin firmware
-    /** Maximum color payload, including one comma per signed decimal RGB value. */
-    public static final int SAFE_PACKET_SIZE = UDP_CHUNK_SIZE * 10;
-    /**
-     * Full datagram limit including headers and any inline map. Glow Worm reserves one more byte for NUL.
-     */
-    public static final int UDP_MAX_BUFFER_SIZE = SAFE_PACKET_SIZE + 50;
-    public static final int UDP_MAX_RLE_ENTRIES = MAX_RLE_ENTRIES;
-    /** Requested socket send buffer in bytes, sized for a separate RLE map and seven color chunks. */
-    public static final int UDP_SEND_BUFFER_SIZE = 8 * UDP_MAX_BUFFER_SIZE;
-    public static final int UDP_MICROCONTROLLER_REST_TIME = 0;
     // Audio
     public static final String WASAPI = "WASAPI";
     public static final String LOOPBACK = "Loopback";

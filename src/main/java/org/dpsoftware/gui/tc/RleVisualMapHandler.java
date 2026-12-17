@@ -24,7 +24,12 @@ package org.dpsoftware.gui.tc;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.geometry.Rectangle2D;
+import javafx.scene.Cursor;
+import javafx.scene.Group;
+import javafx.scene.Scene;
+import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.input.KeyCode;
 import javafx.scene.paint.Color;
 import javafx.scene.paint.CycleMethod;
 import javafx.scene.paint.LinearGradient;
@@ -32,12 +37,16 @@ import javafx.scene.paint.Stop;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.scene.text.Text;
+import javafx.stage.Stage;
+import javafx.stage.StageStyle;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.config.Constants;
+import org.dpsoftware.config.Enums;
+import org.dpsoftware.grabber.GrabberSingleton;
 import org.dpsoftware.grabber.ImageProcessor;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.LabelKey;
@@ -45,22 +54,30 @@ import org.dpsoftware.gui.TestCanvas;
 import org.dpsoftware.gui.elements.DisplayInfo;
 import org.dpsoftware.managers.DisplayManager;
 import org.dpsoftware.network.NetworkSingleton;
+import org.dpsoftware.network.tcpUdp.UdpRgb24;
 import org.dpsoftware.utilities.CommonUtility;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Handles all RLE (Run-Length Encoding) visual map overlay logic extracted from TestCanvas.
- * Follows the same delegation pattern as TcInteractionHandler: holds a reference back to
- * TestCanvas and delegates drawing through its GraphicsContext, Stage, and helpers.
+ * Draws GlowStream and RLE diagnostics in a reusable transparent window.
+ * Its canvas and animation remain independent of the Test Image and live preview.
  */
 @Getter
 @Setter
 @Slf4j
 public class RleVisualMapHandler {
 
+    private static final String GLOW_STREAM_LABEL = "[GLOWSTREAM protocol]";
+    private static final Color CELL_BORDER = new Color(0.15, 0.15, 0.35, 1);
     private final TestCanvas tc;
+    private Stage overlayStage;
+    private Canvas overlayCanvas;
+    private DisplayInfo panelDisplay;
+    private double dragStartY;
+    private double dragStartOffset;
+    private boolean previousCompressionLog;
     private Rectangle2D rleOverlayXBounds;
     private Rectangle2D rleOverlayPanelBounds;
     private volatile boolean rleOverlayOnlyMode;
@@ -68,110 +85,140 @@ public class RleVisualMapHandler {
     private Timeline rleOverlayAnimation;
 
     /**
-     * Constructor
+     * Binds diagnostics to the editor without creating a window until first use.
      *
-     * @param tc test canvas reference for delegating drawing and stage access
+     * @param tc Test Image to hide on first activation and reuse when reopened
      */
     public RleVisualMapHandler(TestCanvas tc) {
         this.tc = tc;
     }
 
     /**
-     * Update the stage and canvas bounds according to the active mode.
-     * Resizes and moves the stage to wrap only the RLE panel in overlay-only mode,
-     * or restores it to full monitor bounds in normal mode.
+     * Determines whether the current output uses uncompressed UDP datagrams.
+     *
+     * @return true for the full firmware's GlowStream network stream
      */
-    public void updateStageBounds() {
-        DisplayInfo displayInfo = new DisplayManager().getDisplayInfo(MainSingleton.getInstance().config.getMonitorNumber());
-        if (displayInfo == null) {
-            return;
-        }
-        double virtualWidth = displayInfo.getWidth();
-        double virtualHeight = displayInfo.getHeight();
-        if (rleOverlayOnlyMode) {
-            RleLayout layout = calculateRleLayout(virtualWidth, virtualHeight);
-            double panelX = layout.leftMargin - 4;
-            double panelY = layout.panelTopY - 2;
-            double panelW = layout.availWidth + 8;
-            double panelH = layout.panelBottomY - layout.panelTopY;
-            if (tc.getStage().isFullScreen()) {
-                tc.getStage().setFullScreen(false);
-            }
-            tc.getStage().setX(displayInfo.getMinX() + panelX);
-            tc.getStage().setY(displayInfo.getMinY() + panelY);
-            tc.getStage().setWidth(panelW);
-            tc.getStage().setHeight(panelH);
-            tc.getCanvas().setWidth(panelW);
-            tc.getCanvas().setHeight(panelH);
-        } else {
-            if (NativeExecutor.isLinux()) {
-                tc.getStage().setFullScreen(true);
-            } else {
-                tc.getStage().setX(displayInfo.getMinX());
-                tc.getStage().setY(displayInfo.getMinY());
-                tc.getStage().setWidth(virtualWidth);
-                tc.getStage().setHeight(virtualHeight);
-            }
-            tc.getCanvas().setWidth(virtualWidth);
-            tc.getCanvas().setHeight(virtualHeight);
-        }
+    private static boolean isGlowStream() {
+        var config = MainSingleton.getInstance().config;
+        return config.isFullFirmware() && config.isWirelessStream()
+                && Enums.StreamType.UDP.getStreamType().equals(config.getStreamType());
     }
 
     /**
-     * Enter overlay only mode: a periodic animation redraws only the RLE overlay on a black background.
+     * Creates the compact window once. The Test Image and the panel share the settings
+     * window as owner so hiding either view leaves the other one running.
      */
-    public void startOverlayOnlyMode() {
-        int minSpeed = Integer.parseInt(Constants.DEFAULT_FRAMERATE);
-        // On Linux, leaving full screen while the window is mapped lets the window manager restore its previous bounds
-        // over the panel position. Unmap it first and show it again only after configuring the overlay.
-        boolean remapStage = NativeExecutor.isLinux() && tc.getStage().isFullScreen() && tc.getStage().isShowing();
-        if (remapStage) {
-            tc.getStage().hide();
-            tc.getStage().setFullScreen(false);
-        }
+    private void createOverlayWindow() {
+        overlayCanvas = new Canvas();
+        overlayStage = new Stage(StageStyle.TRANSPARENT);
+        overlayStage.initOwner(tc.getStage().getOwner());
+        Scene scene = new Scene(new Group(overlayCanvas), Color.TRANSPARENT);
+        overlayStage.setScene(scene);
+        overlayStage.setAlwaysOnTop(true);
+        overlayStage.setOnHidden(_ -> releaseOverlay());
+        scene.setOnKeyPressed(event -> {
+            if (event.getCode() == KeyCode.ESCAPE) overlayStage.hide();
+        });
+        overlayCanvas.setOnMouseMoved(event -> overlayCanvas.setCursor(
+                rleOverlayXBounds != null && rleOverlayXBounds.contains(event.getX(), event.getY())
+                        ? Cursor.HAND : Cursor.V_RESIZE));
+        overlayCanvas.setOnMousePressed(event -> {
+            if (rleOverlayXBounds != null && rleOverlayXBounds.contains(event.getX(), event.getY())) {
+                overlayStage.hide();
+                return;
+            }
+            dragStartY = event.getScreenY();
+            dragStartOffset = rleOverlayYOffset;
+        });
+        overlayCanvas.setOnMouseDragged(event -> {
+            rleOverlayYOffset = dragStartOffset + event.getScreenY() - dragStartY;
+            updateStageBounds();
+        });
+    }
+
+    /**
+     * Fits the compact window and its canvas to the same whole-pixel panel bounds.
+     * Retains the monitor geometry for subsequent draws to avoid enumerating
+     * desktop displays on every animation frame.
+     *
+     * @return true on success, false if the configured monitor is unavailable
+     */
+    private boolean updateStageBounds() {
+        DisplayInfo display = new DisplayManager().getDisplayInfo(MainSingleton.getInstance().config.getMonitorNumber());
+        if (display == null) return false;
+        panelDisplay = display;
+        RleLayout layout = calculateRleLayout(display);
+        overlayStage.setX(display.getMinX() + layout.leftMargin - 4);
+        overlayStage.setY(display.getMinY() + layout.panelTopY - 2);
+        overlayStage.setWidth(layout.panelWidth);
+        overlayStage.setHeight(layout.panelHeight);
+        overlayCanvas.setWidth(layout.panelWidth);
+        overlayCanvas.setHeight(layout.panelHeight);
+        return true;
+    }
+
+    /**
+     * Checks the diagnostic window on the JavaFX application thread.
+     *
+     * @return true while the panel is visible, including alongside the Test Image
+     */
+    public boolean isShowing() {
+        return overlayStage != null && overlayStage.isShowing();
+    }
+
+    /**
+     * Opens diagnostics in place of the Test Image. Enables data collection for one
+     * animation and keeps the editor canvas intact for a subsequent independent reopen.
+     *
+     * @return true when diagnostics are visible, false if no monitor could be resolved
+     */
+    public boolean startOverlayOnlyMode() {
+        if (isShowing()) return true;
+        if (overlayStage == null) createOverlayWindow();
+        if (!updateStageBounds()) return false;
+        tc.getStage().hide();
+        tc.getStage().setFullScreen(false);
+        previousCompressionLog = GrabberSingleton.getInstance().isLosslessCompressionLog();
+        GrabberSingleton.getInstance().setLosslessCompressionLog(true);
         rleOverlayOnlyMode = true;
-        updateStageBounds();
-        tc.getStage().setAlwaysOnTop(true);
-        if (remapStage) {
-            tc.getStage().show();
-        }
-        tc.getStage().toFront();
-        if (rleOverlayAnimation != null) {
-            rleOverlayAnimation.stop();
-        }
-        drawOverlayOnly();
-        double gwFps = MainSingleton.getInstance().FPS_GW_CONSUMER < minSpeed ? minSpeed : MainSingleton.getInstance().FPS_GW_CONSUMER;
-        KeyFrame frame = new KeyFrame(javafx.util.Duration.millis(1000 / gwFps), _ -> drawOverlayOnly());
-        rleOverlayAnimation = new Timeline(frame);
-        rleOverlayAnimation.setCycleCount(Integer.MAX_VALUE);
-        rleOverlayAnimation.playFromStart();
+        GuiSingleton.getInstance().rleVisualMapVisible = true;
+        overlayStage.show();
+        overlayStage.toFront();
+        redrawOverlay();
+        double fps = Math.max(Integer.parseInt(Constants.DEFAULT_FRAMERATE), MainSingleton.getInstance().FPS_GW_CONSUMER);
+        rleOverlayAnimation = new Timeline(new KeyFrame(javafx.util.Duration.millis(1000 / fps), _ -> redrawOverlay()));
+        rleOverlayAnimation.setCycleCount(Timeline.INDEFINITE);
+        rleOverlayAnimation.play();
+        return true;
     }
 
     /**
-     * Exit overlay-only mode: stop the animation and restore normal rendering.
+     * Restores the panel above a reopened Test Image while preserving its drag offset,
+     * frame snapshot and running animation.
      */
-    public void stopOverlayOnlyMode() {
+    public void showAboveTestImage() {
+        if (!isShowing()) return;
         rleOverlayOnlyMode = false;
         updateStageBounds();
-        tc.getStage().setAlwaysOnTop(false);
+        overlayStage.toFront();
+    }
+
+    /**
+     * Stops data collection and the animation when the panel itself is hidden.
+     * Closing the Test Image must leave these resources active.
+     */
+    private void releaseOverlay() {
+        rleOverlayOnlyMode = false;
         if (rleOverlayAnimation != null) {
             rleOverlayAnimation.stop();
             rleOverlayAnimation = null;
         }
-        if (MainSingleton.getInstance().config != null) {
-            tc.drawTestShapes(MainSingleton.getInstance().config, 0);
-        }
-    }
-
-    /**
-     * Clear canvas to black and draw only the RLE overlay. Used by the overlay-only animation loop.
-     */
-    public void drawOverlayOnly() {
-        GraphicsContext gc = tc.getGc();
-        gc.clearRect(0, 0, tc.getCanvas().getWidth(), tc.getCanvas().getHeight());
-        if (GuiSingleton.getInstance().rleVisualMapVisible || rleOverlayOnlyMode) {
-            drawRleVisualMap();
-        }
+        GuiSingleton gui = GuiSingleton.getInstance();
+        gui.rleVisualMapVisible = false;
+        gui.udpOverlayColors = null;
+        GrabberSingleton.getInstance().setLosslessCompressionLog(previousCompressionLog);
+        rleOverlayPanelBounds = null;
+        rleOverlayXBounds = null;
     }
 
     /**
@@ -209,51 +256,48 @@ public class RleVisualMapHandler {
     }
 
     /**
-     * Draw the RLE visual map on the canvas: layout calculation, background panel, and delegate content drawing.
+     * Clears only the diagnostic surface, ignoring callbacks queued before closure.
      */
-    public void drawRleVisualMap() {
-        if (NetworkSingleton.lastRleEntries.isEmpty()) {
-            return;
-        }
-        DisplayInfo displayInfo = new DisplayManager().getDisplayInfo(MainSingleton.getInstance().config.getMonitorNumber());
-        double virtualWidth = displayInfo != null ? displayInfo.getWidth() : tc.getCanvas().getWidth();
-        double virtualHeight = displayInfo != null ? displayInfo.getHeight() : tc.getCanvas().getHeight();
-        RleLayout layout = calculateRleLayout(virtualWidth, virtualHeight);
+    public void redrawOverlay() {
+        if (!isShowing()) return;
+        overlayCanvas.getGraphicsContext2D().clearRect(0, 0, overlayCanvas.getWidth(), overlayCanvas.getHeight());
+        drawRleVisualMap();
+    }
+
+    /**
+     * Draws the diagnostic panel and its close button. The UDP panel stays
+     * available while waiting for the first frame, even without an RLE map.
+     */
+    private void drawRleVisualMap() {
+        if (!isGlowStream() && NetworkSingleton.lastRleEntries.isEmpty()) return;
+        RleLayout layout = calculateRleLayout(panelDisplay);
         Font fpsFont = Font.font(java.awt.Font.MONOSPACED, FontWeight.BOLD, 11);
-        GraphicsContext gc = tc.getGc();
+        GraphicsContext gc = overlayCanvas.getGraphicsContext2D();
         gc.save();
-        if (rleOverlayOnlyMode) {
-            gc.translate(-(layout.leftMargin - 4), -(layout.panelTopY - 2));
-        }
+        gc.translate(4 - layout.leftMargin, 2 - layout.panelTopY);
         gc.setFill(new Color(0, 0, 0, 0.65));
-        gc.fillRoundRect(layout.leftMargin - 4, layout.panelTopY - 2, layout.availWidth + 8, layout.panelBottomY - layout.panelTopY, 4, 4);
-        this.rleOverlayPanelBounds = new Rectangle2D(
-                rleOverlayOnlyMode ? 0 : layout.leftMargin - 4,
-                rleOverlayOnlyMode ? 0 : layout.panelTopY - 2,
-                layout.availWidth + 8,
-                layout.panelBottomY - layout.panelTopY
-        );
+        gc.fillRoundRect(layout.leftMargin - 4, layout.panelTopY - 2, layout.panelWidth, layout.panelHeight, 4, 4);
+        rleOverlayPanelBounds = new Rectangle2D(0, 0, layout.panelWidth, layout.panelHeight);
         double rleCloseSize = 14;
         double rleCloseMargin = 6;
         double rleCloseX = layout.leftMargin + layout.availWidth + 8 - rleCloseSize - rleCloseMargin;
         double rleCloseY = layout.panelTopY - 2 + rleCloseMargin;
-        tc.drawCloseButton(rleCloseX, rleCloseY, rleCloseSize);
+        TestCanvas.drawCloseButton(gc, rleCloseX, rleCloseY, rleCloseSize);
         if (NativeExecutor.isWindows()) drawHdrSdrIndicator(rleCloseX, rleCloseY, gc);
-        this.rleOverlayXBounds = new Rectangle2D(
-                rleOverlayOnlyMode ? rleCloseX - (layout.leftMargin - 4) : rleCloseX,
-                rleOverlayOnlyMode ? rleCloseY - (layout.panelTopY - 2) : rleCloseY,
-                rleCloseSize,
-                rleCloseSize
-        );
-        drawRleVisualMapContent(fpsFont, layout.leftMargin, layout.availWidth, (int) layout.cellSize, (int) layout.cellGap,
-                layout.visualHeight, layout.visualXStart, layout.entriesLineY, layout.statsLineY,
-                layout.statsMain, layout.statsGamma);
+        rleOverlayXBounds = new Rectangle2D(rleCloseX - layout.leftMargin + 4, rleCloseMargin, rleCloseSize, rleCloseSize);
+        drawRleVisualMapContent(fpsFont, layout);
         gc.restore();
     }
 
     /**
-     * Draw the block-cell grid representing each LED position (colors or leaders).
-     * Accepts and returns the Y cursor so the caller can continue laying out subsequent rows.
+     * Draws the RLE grid with the color and group leader rows.
+     *
+     * @param cursorY top of the visual area
+     * @param availWidth available width in canvas units
+     * @param cellSize side length of each square
+     * @param cellGap horizontal gap between squares
+     * @param visualHeight vertical spacing between rows
+     * @param visualXStart left edge of the first square
      */
     private void drawRleBlockCells(double cursorY, double availWidth, int cellSize, int cellGap,
                                    double visualHeight, double visualXStart) {
@@ -262,7 +306,7 @@ public class RleVisualMapHandler {
         int charsPerLine = (int) (availWidth / (cellSize + cellGap));
         if (charsPerLine < 10) charsPerLine = 10;
         double rowBaseY = cellSize <= 6 ? cursorY + visualHeight : cursorY;
-        GraphicsContext gc = tc.getGc();
+        GraphicsContext gc = overlayCanvas.getGraphicsContext2D();
         for (int vi = 0; vi < visualPattern.length(); vi += charsPerLine) {
             int endLimit = Math.min(vi + charsPerLine, visualPattern.length());
             double lineCursorY = rowBaseY;
@@ -272,7 +316,7 @@ public class RleVisualMapHandler {
                 double cellX = visualXStart + (ci - vi) * (cellSize + cellGap);
                 Color cellColor;
                 // Draw a contrasting background frame behind each cell so it stands out
-                gc.setFill(new Color(0.15, 0.15, 0.35, 1.0));
+                gc.setFill(CELL_BORDER);
                 gc.fillRect(cellX - 1, lineCursorY - 1, cellSize + 2, cellSize + 2);
                 if (NetworkSingleton.lastRleLedsColors != null && ci < NetworkSingleton.lastRleLedsColors.length) {
                     java.awt.Color ledColor = ImageProcessor.inverseGammaCorrection(NetworkSingleton.lastRleLedsColors[ci]);
@@ -291,17 +335,53 @@ public class RleVisualMapHandler {
     }
 
     /**
-     * Draw the content inside the RLE visual map panel: entries text, visual pattern cells, stats line, and FPS labels.
+     * Spreads GlowStream colors across the full strip. Shared edges are calculated
+     * in render pixels so fractional display scaling cannot accumulate rounding errors.
+     * Reserve a separator wherever the strip can fit a pixel for every LED and gap.
+     *
+     * @param layout panel dimensions and snapshot of the last successful GlowStream frame
+     * @param y      top edge of the strip in canvas coordinates
      */
-    private void drawRleVisualMapContent(Font fpsFont, double marginX, double availWidth,
-                                         int cellSize, int cellGap, double visualHeight, double visualXStart,
-                                         double entriesLineY, double statsLineY, String statsMain, String statsGamma) {
-        GraphicsContext gc = tc.getGc();
+    private void drawUdpColors(RleLayout layout, double y) {
+        java.awt.Color[] colors = layout.udpColors;
+        if (colors == null || colors.length == 0) return;
+        GraphicsContext gc = overlayCanvas.getGraphicsContext2D();
+        double scale = overlayStage.getRenderScaleX();
+        int width = (int) Math.round(layout.availWidth * scale);
+        int gap = width >= 2 * colors.length - 1 ? 1 : 0;
+        double x = layout.leftMargin;
+        gc.setFill(CELL_BORDER);
+        gc.fillRect(x - 1, y - 1, width / scale + 2, 10);
+        int left = 0;
+        for (int i = 0; i < colors.length; i++) {
+            int right = (int) ((long) (i + 1) * (width + gap) / colors.length) - gap;
+            if (right > left) {
+                java.awt.Color pixel = ImageProcessor.inverseGammaCorrection(colors[i]);
+                gc.setFill(Color.rgb(pixel.getRed(), pixel.getGreen(), pixel.getBlue()));
+                gc.fillRect(x + left / scale, y, (right - left) / scale, 8);
+            }
+            left = right + gap;
+        }
+    }
+
+    /**
+     * Draws the active protocol's colors and statistics alongside the shared FPS labels.
+     *
+     * @param fpsFont font for the statistics and FPS labels
+     * @param layout  panel coordinates and optional UDP snapshot for this draw
+     */
+    private void drawRleVisualMapContent(Font fpsFont, RleLayout layout) {
+        double marginX = layout.leftMargin;
+        double availWidth = layout.availWidth;
+        double entriesLineY = layout.entriesLineY;
+        double statsLineY = layout.statsLineY;
+        GraphicsContext gc = overlayCanvas.getGraphicsContext2D();
         // Entries text wrap onto new lines when exceeding available width
         Font currentFont = Font.font(java.awt.Font.MONOSPACED, FontWeight.BOLD, fpsFont.getSize() * 0.85);
         Text tempText = new Text();
         tempText.setFont(currentFont);
-        List<String> entryLines = wrapLongRleEntries(NetworkSingleton.lastRleEntries, availWidth, currentFont);
+        List<String> entryLines = layout.glowStream ? List.of(GLOW_STREAM_LABEL)
+                : wrapLongRleEntries(NetworkSingleton.lastRleEntries, availWidth, currentFont);
         gc.setFill(new Color(0.9, 0.75, 0.3, 1));
         double lineH = tempText.getLayoutBounds().getHeight();
         int lineGap = entryLines.size() > 1 ? 0 : 1; // tighter spacing when wrapping
@@ -313,73 +393,78 @@ public class RleVisualMapHandler {
         }
         // Visual pattern block cells always anchored at the original entries line position
         // so they don't shift when RLE entries wrap onto multiple lines
-        drawRleBlockCells(entriesLineY + lineH + lineGap, availWidth, cellSize, cellGap, visualHeight, visualXStart);
-        // Stats line
-        gc.setFont(fpsFont);
-        gc.setFill(new Color(0.7, 1, 0.7, 1));
-        gc.fillText(statsMain, marginX, statsLineY);
-        gc.setFill(new Color(1.0F, 0.5F, 0F, 1.0F));
-        gc.fillText(statsGamma, marginX + 2, statsLineY + 5 + fpsFont.getSize());
-        // FPS labels right-aligned, stacked vertically above stats
+        if (layout.glowStream) {
+            drawUdpColors(layout, layout.panelTopY + 22);
+        } else {
+            drawRleBlockCells(entriesLineY + lineH + lineGap, availWidth, (int) layout.cellSize,
+                    (int) layout.cellGap, layout.visualHeight, layout.visualXStart);
+        }
+        // Both GlowStream columns share their baselines and the same clearance below the color row.
         String producerFps = CommonUtility.getWord(LabelKey.INFO_PRODUCING) + MainSingleton.getInstance().FPS_PRODUCER + Constants.FPS_VAL;
         String consumerFps = CommonUtility.getWord(LabelKey.INFO_CONSUMING) + MainSingleton.getInstance().FPS_GW_CONSUMER + Constants.FPS_VAL;
-        Text fpsMeasure = new Text();
+        Text fpsMeasure = new Text(consumerFps);
         fpsMeasure.setFont(fpsFont);
-        double fpsLineHeight;
         double rightEdge = marginX + availWidth;
-        gc.setFill(new Color(1, 1, 1, 0.85));
+        double consumerY = statsLineY + fpsFont.getSize() * 2 - 2;
+        double producerY = consumerY - fpsMeasure.getLayoutBounds().getHeight() - 2;
         gc.setFont(fpsFont);
-        double producerY = statsLineY + (fpsFont.getSize() * 2) - 2;
-        fpsMeasure.setText(consumerFps);
-        fpsLineHeight = fpsMeasure.getLayoutBounds().getHeight();
-        gc.fillText(consumerFps, rightEdge - fpsMeasure.getLayoutBounds().getWidth(), producerY);
-        double consumerY = producerY - fpsLineHeight - 2;
+        gc.setFill(new Color(0.7, 1, 0.7, 1));
+        gc.fillText(layout.statsMain, marginX, layout.glowStream ? producerY : statsLineY);
+        gc.setFill(new Color(1.0, 0.5, 0, 1));
+        gc.fillText(layout.statsGamma, marginX + 2, layout.glowStream ? consumerY : statsLineY + 5 + fpsFont.getSize());
+        gc.setFill(new Color(1, 1, 1, 0.85));
+        gc.fillText(consumerFps, rightEdge - fpsMeasure.getLayoutBounds().getWidth(), consumerY);
         fpsMeasure.setText(producerFps);
-        gc.fillText(producerFps, rightEdge - fpsMeasure.getLayoutBounds().getWidth(), consumerY);
+        gc.fillText(producerFps, rightEdge - fpsMeasure.getLayoutBounds().getWidth(), producerY);
     }
 
     /**
-     * Calculate layout coordinates and properties for the RLE visual map.
+     * Sizes the panel using the active transport and takes a single UDP snapshot for this draw.
      *
-     * @param virtualWidth  virtual width of the screen / monitor
-     * @param virtualHeight virtual height of the screen / monitor
-     * @return layout calculations container
+     * @param display current monitor bounds and available desktop area
+     * @return dimensions, labels and snapshot used for a single panel draw
      */
-    private RleLayout calculateRleLayout(double virtualWidth, double virtualHeight) {
+    private RleLayout calculateRleLayout(DisplayInfo display) {
+        double virtualWidth = display.getWidth();
+        double virtualHeight = display.getHeight();
         RleLayout layout = new RleLayout();
         Font fpsFont = Font.font(java.awt.Font.MONOSPACED, FontWeight.BOLD, 11);
         layout.availWidth = virtualWidth * 0.80;
         layout.leftMargin = (virtualWidth - layout.availWidth) / 2;
-        Text tempText = new Text("[Entries: " + NetworkSingleton.lastRleEntries + "]");
+        layout.glowStream = isGlowStream();
+        Text tempText = new Text(layout.glowStream ? GLOW_STREAM_LABEL : "[Entries: " + NetworkSingleton.lastRleEntries + "]");
         tempText.setFont(fpsFont);
         double entriesLineHeight = tempText.getLayoutBounds().getHeight();
         int charCount = Math.max(1, NetworkSingleton.lastRleLedCount);
-        double cellsTargetWidth = layout.availWidth * 0.75;
-        layout.cellGap = 1;
-        layout.cellSize = Math.max(1, (int) (cellsTargetWidth / charCount) - layout.cellGap);
-        if (layout.cellSize > 8) {
-            layout.cellSize = 8;
+        if (layout.glowStream) {
+            layout.udpColors = GuiSingleton.getInstance().udpOverlayColors;
+            int count = layout.udpColors == null ? 0 : layout.udpColors.length;
+            int packets = count == 0 ? 0 : UdpRgb24.chunkCount(count);
+            layout.statsMain = "[LEDs: " + count + ", Packets: " + packets + "]";
+            layout.visualHeight = 16;
+        } else {
+            double cellsTargetWidth = layout.availWidth * 0.75;
+            layout.cellGap = 1;
+            layout.cellSize = Math.max(1, (int) (cellsTargetWidth / charCount) - layout.cellGap);
+            if (layout.cellSize > 8) {
+                layout.cellSize = 8;
+            }
+            layout.visualHeight = layout.cellSize + 4;
+            layout.statsMain = "[LEDs: " + NetworkSingleton.lastRleLedCount
+                    + ", Group by: " + MainSingleton.getInstance().config.getGroupBy()
+                    + ", Group count: " + NetworkSingleton.lastRleGroupCount
+                    + ", Leaders: " + NetworkSingleton.lastRleLeaderCount + "]";
         }
-        layout.visualHeight = layout.cellSize + 4;
-        layout.statsMain = "[LEDs: " + NetworkSingleton.lastRleLedCount
-                + ", Group by: " + MainSingleton.getInstance().config.getGroupBy()
-                + ", Group count: " + NetworkSingleton.lastRleGroupCount
-                + ", Leaders: " + NetworkSingleton.lastRleLeaderCount + "]";
         layout.statsGamma = "Adaptive Gamma: " + String.format("%.3f", Double.longBitsToDouble(ImageProcessor.currentGammaAtomic.get()));
         tempText = new Text(layout.statsMain);
         tempText.setFont(fpsFont);
         double statsHeight = tempText.getLayoutBounds().getHeight();
-        // On Windows: dynamic offset based on actual taskbar height via DisplayManager.
-        double baseOffset = 100;
-        if (NativeExecutor.isWindows()) {
-            DisplayInfo disp = new DisplayManager().getDisplayInfo(MainSingleton.getInstance().config.getMonitorNumber());
-            double fullHeight = disp.getHeight();
-            double visualExtent = disp.getMaxY() - disp.getMinY();
-            baseOffset = Math.max(0, fullHeight - visualExtent);
-        }
+        // Use the same monitor snapshot for sizing and Windows taskbar clearance.
+        double baseOffset = NativeExecutor.isWindows()
+                ? Math.max(0, virtualHeight - (display.getMaxY() - display.getMinY())) : 100;
         double bottomAnchor = virtualHeight - baseOffset + rleOverlayYOffset;
         double currentY = bottomAnchor;
-        currentY -= statsHeight + 4;
+        currentY -= (layout.glowStream ? 2 : 1) * statsHeight + 4;
         layout.statsLineY = currentY;
         currentY -= layout.visualHeight;
         double visualCellWidth = (layout.cellSize + layout.cellGap) * charCount;
@@ -403,9 +488,11 @@ public class RleVisualMapHandler {
             layout.panelTopY += correction;
             layout.panelBottomY += correction;
         }
-        double midPanelY = (layout.panelTopY + layout.panelBottomY) / 2.0;
-        double centerYOffset = midPanelY - layout.statsLineY;
-        layout.statsLineY += centerYOffset;
+        // Fractional font metrics can leave a partially cleared edge when Windows scales the window.
+        layout.panelWidth = Math.ceil(layout.availWidth + 8);
+        layout.panelHeight = Math.ceil(layout.panelBottomY - layout.panelTopY);
+        // The GlowStream strip has its own row above both lines of statistics.
+        if (!layout.glowStream) layout.statsLineY = (layout.panelTopY + layout.panelBottomY) / 2.0;
         return layout;
     }
 
@@ -451,9 +538,13 @@ public class RleVisualMapHandler {
     }
 
     /**
-     * Layout coordinates and properties for the RLE visual map panel.
+     * Layout coordinates and properties shared by the GlowStream and RLE panels.
      */
     private static class RleLayout {
+        boolean glowStream;
+        double panelWidth;
+        double panelHeight;
+        java.awt.Color[] udpColors;
         double leftMargin;
         double panelTopY;
         double panelBottomY;

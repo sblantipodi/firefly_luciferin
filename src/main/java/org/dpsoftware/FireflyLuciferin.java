@@ -565,10 +565,12 @@ public class FireflyLuciferin {
 
     /**
      * Applies global or highlight-only white balance and the peak brightness limit before sending an LED frame.
-     * A USB frame counts toward the consumer FPS after a successful serial write.
+     * UDP sends the full strip directly to the binary encoder. Only MQTT builds text chunks.
+     * USB and UDP frames count toward consumer FPS after a successful primary write.
      *
      * @param leds source LED colors before strip orientation and output correction
      * @throws IOException if the serial frame cannot be written
+     * @throws IllegalArgumentException if a UDP frame exceeds the GlowStream wire limits
      */
     private void sendColors(Color[] leds) throws IOException {
         MainSingleton main = MainSingleton.getInstance();
@@ -592,21 +594,24 @@ public class FireflyLuciferin {
             tempList.addAll(tempListTail);
             leds = tempList.toArray(leds);
         }
-        int i = 0;
-        if (leds != null && leds[0] != null) {
+        if (leds != null && leds.length > 0 && leds[0] != null) {
             Configuration config = main.getConfig();
             // Glow Worm derives the RGBW white channel from the corrected RGB values.
             leds = config.getWhiteBalance().apply(leds, ImageProcessor.effectiveGamma(config));
+            boolean wireless = config.isFullFirmware() && config.isWirelessStream();
+            boolean udp = wireless && Enums.StreamType.UDP.getStreamType().equals(config.getStreamType());
             float peak = config.getBrightnessLimiter();
+            int brightness = udp || (peak < 1.0f && !config.isEnableLDR()) ? getFrameBrightness() : 255;
             if (peak < 1.0f) {
-                int brightness = config.isEnableLDR() ? 255 : getFrameBrightness();
-                leds = capFrameBrightness(leds, brightness, peak);
+                leds = capFrameBrightness(leds, config.isEnableLDR() ? 255 : brightness, peak);
             }
-            if (main.getConfig().isFullFirmware() && main.getConfig().isWirelessStream()) {
-                // Single part stream
+            if (udp) {
+                if (!NetworkManager.streamUdp(leds, brightness)) return;
+            } else if (wireless) {
+                int i = 0;
                 if (main.ledNumber < Constants.FIRST_CHUNK || !Constants.JSON_STREAM) {
                     sendChunck(i, leds, 1);
-                } else { // Multi part stream
+                } else {
                     // First Chunk
                     i = sendChunck(i, leds, 1);
                     // Second Chunk
@@ -628,12 +633,12 @@ public class FireflyLuciferin {
     }
 
     /**
-     * Send single chunk to MQTT topic
+     * Formats and publishes a single text chunk to the MQTT stream topic.
      *
-     * @param i           index
-     * @param leds        LEDs array to send
-     * @param chunkNumber chunk number
-     * @return index of the remaining leds to send
+     * @param i           index of the first LED to send
+     * @param leds        colors in strip order
+     * @param chunkNumber one-based MQTT chunk number
+     * @return index of the first LED after the chunk
      */
     int sendChunck(int i, Color[] leds, int chunkNumber) {
         int firstChunk = Constants.FIRST_CHUNK;
@@ -683,7 +688,7 @@ public class FireflyLuciferin {
             ledStr.append(".");
             NetworkManager.stream(ledStr.toString().replace(",.", "") + "]}");
         } else {
-            NetworkManager.streamColors(leds, ledStr);
+            NetworkManager.stream(ledStr.append("0").toString());
         }
         return i;
     }

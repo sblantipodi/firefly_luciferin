@@ -240,60 +240,69 @@ public class NetworkManager implements MqttCallback {
     }
 
     /**
-     * Stream colors to main instance or to satellites.
-     * Don't close the socket once written to it but reuse it, high CPU overhead instead.
+     * Sends the corrected GlowStream frame to the primary strip and each configured satellite.
+     * Only successful primary frames update the visible overlay. Satellite failures
+     * do not affect the primary stream's FPS counter.
      *
-     * @param leds   array of colors to send
-     * @param ledStr string to send
+     * @param leds       primary strip colors in physical order
+     * @param brightness brightness shared by the primary strip and its satellites
+     * @return true if the complete primary frame was sent
+     * @throws IllegalArgumentException if a frame exceeds the GlowStream wire limits
      */
-    public static void streamColors(Color[] leds, StringBuilder ledStr) {
-        // UDP stream or MQTT stream
-        if (MainSingleton.getInstance().config.getStreamType().equals(Enums.StreamType.UDP.getStreamType())) {
-            if (ManagerSingleton.getInstance().udpClient == null) {
-                ManagerSingleton.getInstance().udpClient = new LinkedHashMap<>();
-            }
-            String deviceToUseIp = CommonUtility.getDeviceToUse().getDeviceIP();
-            try {
-                if (ManagerSingleton.getInstance().udpClient.get(deviceToUseIp) == null
-                        || ManagerSingleton.getInstance().udpClient.get(deviceToUseIp).socket == null
-                        || ManagerSingleton.getInstance().udpClient.get(deviceToUseIp).socket.isClosed()) {
-                    ManagerSingleton.getInstance().udpClient.put(deviceToUseIp, new UdpClient(deviceToUseIp));
-                }
-                ManagerSingleton.getInstance().udpClient.get(deviceToUseIp).manageStream(leds);
-                if (MainSingleton.getInstance().config.getSatellites() != null) {
-                    for (Map.Entry<String, Satellite> sat : MainSingleton.getInstance().config.getSatellites().entrySet()) {
-                        String satIp = sat.getValue().getDeviceIp();
-                        UdpClient satClient = ManagerSingleton.getInstance().udpClient.get(satIp);
-                        if (satClient == null || satClient.socket == null || satClient.socket.isClosed()) {
-                            if (satClient != null) {
-                                satClient.close();
-                            }
-                            ManagerSingleton.getInstance().udpClient.put(satIp, new UdpClient(satIp));
-                        }
-                        sendColorToSatellites(leds, sat.getValue());
-                    }
-                }
-            } catch (SocketException | UnknownHostException e) {
-                log.error(e.getMessage());
-                UdpClient client = ManagerSingleton.getInstance().udpClient.get(deviceToUseIp);
-                if (client != null) {
-                    client.close();
-                }
-            }
-        } else {
-            ledStr.append("0");
-            NetworkManager.stream(ledStr.toString());
+    public static boolean streamUdp(Color[] leds, int brightness) {
+        GlowWormDevice device = CommonUtility.getDeviceToUse();
+        boolean sent = device != null && sendUdpFrame(device.getDeviceIP(), leds, brightness);
+        GuiSingleton gui = GuiSingleton.getInstance();
+        if (sent && gui.rleVisualMapVisible) {
+            gui.udpOverlayColors = leds.clone();
+        } else if (!gui.rleVisualMapVisible && gui.udpOverlayColors != null) {
+            gui.udpOverlayColors = null;
         }
+        Map<String, Satellite> satellites = MainSingleton.getInstance().config.getSatellites();
+        if (satellites != null && !satellites.isEmpty()) {
+            for (Satellite satellite : satellites.values()) {
+                sendColorToSatellites(leds, satellite, brightness);
+            }
+        }
+        return sent;
     }
 
     /**
-     * Sends color to satellites using average or dominant algorithm
+     * Reuses the destination's UDP client, replacing a closed socket on the next frame.
      *
-     * @param leds array of colors to send
-     * @param sat  satellite where to send colors
+     * @param ip         target device address
+     * @param leds       physical colors for this device
+     * @param brightness brightness sent in each chunk
+     * @return true if all chunks were sent, false for a missing destination, empty frame or socket error
+     * @throws IllegalArgumentException if the frame exceeds the GlowStream wire limits
      */
-    private static void sendColorToSatellites(Color[] leds, Satellite sat) {
-        Color[] ledMatrix = Arrays.stream(leds).toArray(Color[]::new);
+    private static boolean sendUdpFrame(String ip, Color[] leds, int brightness) {
+        if (ip == null || ip.isBlank()) return false;
+        ManagerSingleton manager = ManagerSingleton.getInstance();
+        if (manager.udpClient == null) manager.udpClient = new LinkedHashMap<>();
+        UdpClient client = manager.udpClient.get(ip);
+        if (client == null || client.socket.isClosed()) {
+            try {
+                client = new UdpClient(ip);
+                manager.udpClient.put(ip, client);
+            } catch (SocketException | UnknownHostException e) {
+                log.error("Cannot open UDP stream to {}: {}", ip, e.getMessage());
+                return false;
+            }
+        }
+        return client.manageStream(leds, brightness);
+    }
+
+    /**
+     * Resamples the selected zones and sends one GlowStream frame in satellite strip order.
+     *
+     * @param leds       primary strip colors
+     * @param sat        satellite configuration
+     * @param brightness brightness of the corresponding primary frame
+     * @throws IllegalArgumentException if the satellite frame exceeds the GlowStream wire limits
+     */
+    private static void sendColorToSatellites(Color[] leds, Satellite sat, int brightness) {
+        Color[] ledMatrix = leds.clone();
         if (Enums.Orientation.CLOCKWISE.equals((LocalizedEnum.fromBaseStr(Enums.Orientation.class, MainSingleton.getInstance().config.getOrientation())))) {
             Collections.reverse(Arrays.asList(ledMatrix));
         }
@@ -319,7 +328,7 @@ public class NetworkManager implements MqttCallback {
         if (Enums.Direction.NORMAL.equals((LocalizedEnum.fromBaseStr(Enums.Direction.class, sat.getOrientation())))) {
             Collections.reverse(Arrays.asList(cToSend));
         }
-        ManagerSingleton.getInstance().udpClient.get(sat.getDeviceIp()).manageStream(cToSend);
+        sendUdpFrame(sat.getDeviceIp(), cToSend, brightness);
     }
 
     /**

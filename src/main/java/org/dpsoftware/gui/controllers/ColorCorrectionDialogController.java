@@ -38,7 +38,6 @@ import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.config.*;
-import org.dpsoftware.grabber.GrabberSingleton;
 import org.dpsoftware.gui.GuiManager;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.LabelKey;
@@ -765,43 +764,35 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Show overlay
+     * Opens diagnostics in place of the editor. After the Test Image has been
+     * reopened, the same button closes only the panel and keeps the editor visible.
+     * Leaves the editor open if its configured monitor is no longer available.
      */
     @FXML
     public void showOverlay() {
+        var overlay = testCanvas.getRleVisualMapHandler();
+        if (overlay.isShowing()) {
+            overlay.getOverlayStage().hide();
+            return;
+        }
+        if (!overlay.startOverlayOnlyMode()) return;
+        stopLatencyTest();
         Stage colorDialog = GuiSingleton.getInstance().getColorDialog();
-        if (GuiSingleton.getInstance().rleVisualMapVisible) {
-            testCanvas.stopOverlayOnlyMode();
-            if (colorDialog != null) {
-                colorDialog.setAlwaysOnTop(true);
-                colorDialog.show();
-            }
-        } else {
-            GrabberSingleton.getInstance().losslessCompressionLog = true;
-            GuiSingleton.getInstance().rleVisualMapVisible = true;
-            testCanvas.injectColorDialogController();
-            if (testCanvas.getColorCorrectionDialogController() != null) {
-                testCanvas.getColorCorrectionDialogController().stopLatencyTest();
-            }
-            testCanvas.startOverlayOnlyMode();
-            testCanvas.drawTestShapes(MainSingleton.getInstance().config, 0);
-            if (colorDialog != null) {
-                colorDialog.hide();
-            }
+        if (colorDialog != null) {
+            colorDialog.hide();
         }
     }
 
     /**
-     * Show live capture image from screen capture or USB video
+     * Switches between the test pattern and live preview without disturbing diagnostics.
+     *
+     * @param e input event used to reopen the color controls
      */
     @FXML
     public void showLivevCapture(InputEvent e) {
         GuiSingleton.getInstance().setShowLiveCapture(!GuiSingleton.getInstance().isShowLiveCapture());
         stopLatencyTest();
-        // Stop the capture timeline and exit overlay only mode, then hide the canvas stage
-        // (do not close it: closing it mid render frame orphans the NGCanvas and exhausts the Prism texture pool).
-        // The new canvas reuses the same stage via show().
-        testCanvas.stopForRecreate();
+        // Reuse the hidden editor stage and its canvas on the next preview.
         testCanvas.stage.hide();
         if (!MainSingleton.getInstance().RUNNING) {
             PipelineManager.restartCapture(CommonUtility::run);

@@ -110,38 +110,50 @@ public class TestCanvas {
     private List<Configuration> configHistory;
     private int configHistoryIdx = 1;
     private int dialogY;
-    private boolean rleVisualMapVisible;
     // True once the GStreamer pipeline has produced at least one frame; avoids logging during warm up
     private boolean everCapturedFrame;
 
     /**
-     * Forwarding getters/setters for RLE overlay state (owned by {@link RleVisualMapHandler}).
-     * Kept here so that {@link TcInteractionHandler} and other callers continue to work without changes.
+     * Draws the shared close button on the tooltip or diagnostic canvas.
+     *
+     * @param gc   graphics context of the target canvas
+     * @param x    top-left x position of the button
+     * @param y    top-left y position of the button
+     * @param size button width/height (square)
+     * @return the bounds of the drawn button, useful for hit-testing clicks
      */
-    public Rectangle2D getRleOverlayXBounds() {
-        return rleVisualMapHandler != null ? rleVisualMapHandler.getRleOverlayXBounds() : null;
+    public static Rectangle2D drawCloseButton(GraphicsContext gc, double x, double y, double size) {
+        LinearGradient closeBtnGradient = new LinearGradient(
+                0, y, 0, y + size, false, CycleMethod.NO_CYCLE,
+                new Stop(0, Color.rgb(50, 50, 50)),
+                new Stop(1, Color.rgb(20, 20, 20))
+        );
+        gc.setFill(closeBtnGradient);
+        gc.fillRoundRect(x, y, size, size, 4, 4);
+        gc.setStroke(Color.rgb(255, 255, 255, 0.6));
+        gc.setLineWidth(1);
+        gc.strokeRoundRect(x, y, size, size, 4, 4);
+        // Draw "X"
+        gc.setStroke(Color.rgb(255, 255, 255, 0.9));
+        gc.setLineWidth(2);
+        double margin = size * (4.0 / 18.0);
+        gc.strokeLine(x + margin, y + margin, x + size - margin, y + size - margin);
+        gc.strokeLine(x + margin, y + size - margin, x + size - margin, y + margin);
+        return new Rectangle2D(x, y, size, size);
     }
 
-    public Rectangle2D getRleOverlayPanelBounds() {
-        return rleVisualMapHandler != null ? rleVisualMapHandler.getRleOverlayPanelBounds() : null;
-    }
-
-    public double getRleOverlayYOffset() {
-        return rleVisualMapHandler != null ? rleVisualMapHandler.getRleOverlayYOffset() : 0;
-    }
-
-    public void setRleOverlayYOffset(double offset) {
-        if (rleVisualMapHandler != null) {
-            rleVisualMapHandler.setRleOverlayYOffset(offset);
-        }
-    }
-
+    /**
+     * Reports exclusive diagnostics mode without reading any JavaFX properties from capture threads.
+     *
+     * @return true when diagnostics are displayed in place of the Test Image
+     */
     public boolean isRleOverlayOnlyMode() {
         return rleVisualMapHandler != null && rleVisualMapHandler.isRleOverlayOnlyMode();
     }
 
     /**
      * Shows the test image for the active LED matrix and publishes its visibility to capture threads.
+     * Hiding the stage stops only its preview timer. The diagnostic window has its own lifecycle.
      *
      * @param e input event from the settings window
      */
@@ -187,7 +199,13 @@ public class TestCanvas {
         stageX = settingStage.getX();
         stageY = settingStage.getY();
         stage = new Stage();
-        stage.showingProperty().addListener((_, _, showing) -> captureWindowVisible = showing && !stage.isIconified());
+        stage.showingProperty().addListener((_, _, showing) -> {
+            captureWindowVisible = showing && !stage.isIconified();
+            if (!showing) {
+                stopCaptureBackgroundRefresh();
+                rleVisualMapHandler.setRleOverlayOnlyMode(rleVisualMapHandler.isShowing());
+            }
+        });
         stage.iconifiedProperty().addListener((_, _, iconified) -> captureWindowVisible = stage.isShowing() && !iconified);
         stage.initOwner(settingStage);
         stage.initStyle(StageStyle.TRANSPARENT);
@@ -215,20 +233,6 @@ public class TestCanvas {
         configureStageBoundsForCurrentMode();
         stage.show();
         bringToFront();
-    }
-
-    /**
-     * Keep the test image canvas above regular application windows.
-     * In ShowCapturedImage mode the stage is {@code alwaysOnTop}, so {@code toFront()} is not needed.
-     */
-    public void bringToFront() {
-        if (stage != null) {
-            stage.setIconified(false);
-            stage.setAlwaysOnTop(GuiSingleton.getInstance().isShowLiveCapture());
-            if (!GuiSingleton.getInstance().isShowLiveCapture()) {
-                stage.toFront();
-            }
-        }
     }
 
     /**
@@ -426,11 +430,24 @@ public class TestCanvas {
         gc.fillText(text, x, y);
     }
 
-    /*
-     * Hide test image canvas
+    /**
+     * Raises the editor, keeping an already visible diagnostic panel above the Test Image.
+     */
+    public void bringToFront() {
+        if (stage != null) {
+            stage.setIconified(false);
+            stage.setAlwaysOnTop(GuiSingleton.getInstance().isShowLiveCapture());
+            if (!GuiSingleton.getInstance().isShowLiveCapture()) {
+                stage.toFront();
+            }
+            rleVisualMapHandler.showAboveTestImage();
+        }
+    }
+
+    /**
+     * Hides the Test Image and returns to settings, leaving an open diagnostic panel running.
      */
     public void hideCanvas() {
-        rleVisualMapHandler.stopOverlayOnlyMode();
         stage.setFullScreen(false);
         stage.hide();
         stage.setX(stageX);
@@ -439,59 +456,13 @@ public class TestCanvas {
     }
 
     /**
-     * Stop the capture background timeline without touching the stage.
-     * Must be called before the canvas is re created so a stale timeline
-     * keeps drawing into an orphaned canvas.
+     * Stops the live preview timer when hiding or refreshing the Test Image.
      */
     public void stopCaptureBackgroundRefresh() {
         if (captureBackgroundTimeline != null) {
             captureBackgroundTimeline.stop();
             captureBackgroundTimeline = null;
         }
-    }
-
-    /**
-     * Stop the capture background timeline and exit overlay only mode without
-     * touching the stage. The new canvas re enters these states in
-     * {@code buildAndShowTestImage}. This prevents the old timeline from
-     * drawing into a stage that is about to be hidden/re-created.
-     */
-    public void stopForRecreate() {
-        stopCaptureBackgroundRefresh();
-        if (rleVisualMapHandler != null) {
-            rleVisualMapHandler.stopOverlayOnlyMode();
-        }
-    }
-
-    /**
-     * Re attach a fresh TestCanvas state onto the existing stage/scene/canvas
-     * instead of creating a new one. This avoids repeatedly tearing down and
-     * re creating JavaFX scenes, which can orphan the NGCanvas in the render
-     * graph and exhaust the Prism texture pool.
-     *
-     * @param interactionHandler  interaction handler to install
-     * @param rleVisualMapHandler RLE visual map handler to install
-     * @param conf                config to redraw the test shapes with
-     */
-    public void refreshExisting(TcInteractionHandler interactionHandler, RleVisualMapHandler rleVisualMapHandler, Configuration conf) {
-        this.interactionHandler = interactionHandler;
-        this.rleVisualMapHandler = rleVisualMapHandler;
-        // Re read the config from disk so configHistory holds the original (saved) state,
-        // not the in memory modified one. This ensures close() discards unsaved changes.
-        StorageManager sm = new StorageManager();
-        this.configHistory = new ArrayList<>();
-        this.configHistory.add(sm.readProfileInUseConfig());
-        // Re register keyboard listeners on the reused canvas (same as buildAndShowTestImage)
-        interactionHandler.manageCanvasKeyPressed(0);
-        // Reset the canvas to a clean black background before redrawing
-        gc.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
-        gc.setFill(Color.BLACK);
-        gc.fillRect(0, 0, canvas.getWidth(), canvas.getHeight());
-        drawTestShapes(conf, 0);
-        configureStageBoundsForCurrentMode();
-        startCaptureBackgroundRefresh();
-        stage.show();
-        bringToFront();
     }
 
     /**
@@ -661,38 +632,37 @@ public class TestCanvas {
     }
 
     /**
-     * Draw a circular close button with an "X" glyph, used both by the tooltip overlay
-     * and by the RLE visual map overlay so both share the exact same look and feel.
+     * Restores the existing Test Image and its preview controls. The diagnostic
+     * handler remains attached so the same panel and timeline can stay visible.
      *
-     * @param x    top-left x position of the button
-     * @param y    top-left y position of the button
-     * @param size button width/height (square)
-     * @return the bounds of the drawn button, useful for hit-testing clicks
+     * @param interactionHandler fresh input handler for the LED editor
+     * @param conf               configuration used to redraw the Test Image
      */
-    public Rectangle2D drawCloseButton(double x, double y, double size) {
-        LinearGradient closeBtnGradient = new LinearGradient(
-                0, y, 0, y + size, false, CycleMethod.NO_CYCLE,
-                new Stop(0, Color.rgb(50, 50, 50)),
-                new Stop(1, Color.rgb(20, 20, 20))
-        );
-        gc.setFill(closeBtnGradient);
-        gc.fillRoundRect(x, y, size, size, 4, 4);
-        gc.setStroke(Color.rgb(255, 255, 255, 0.6));
-        gc.setLineWidth(1);
-        gc.strokeRoundRect(x, y, size, size, 4, 4);
-        // Draw "X"
-        gc.setStroke(Color.rgb(255, 255, 255, 0.9));
-        gc.setLineWidth(2);
-        double margin = size * (4.0 / 18.0);
-        gc.strokeLine(x + margin, y + margin, x + size - margin, y + size - margin);
-        gc.strokeLine(x + margin, y + size - margin, x + size - margin, y + margin);
-        return new Rectangle2D(x, y, size, size);
+    public void refreshExisting(TcInteractionHandler interactionHandler, Configuration conf) {
+        stopCaptureBackgroundRefresh();
+        this.interactionHandler = interactionHandler;
+        // Re read the config from disk so configHistory holds the original (saved) state,
+        // not the in memory modified one. This ensures close() discards unsaved changes.
+        StorageManager sm = new StorageManager();
+        this.configHistory = new ArrayList<>();
+        this.configHistory.add(sm.readProfileInUseConfig());
+        // Re register keyboard listeners on the reused canvas (same as buildAndShowTestImage)
+        interactionHandler.manageCanvasKeyPressed(0);
+        configureStageBoundsForCurrentMode();
+        // Reset the canvas to a clean black background before redrawing
+        gc.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
+        gc.setFill(Color.BLACK);
+        gc.fillRect(0, 0, canvas.getWidth(), canvas.getHeight());
+        drawTestShapes(conf, 0);
+        startCaptureBackgroundRefresh();
+        stage.show();
+        bringToFront();
     }
 
     /**
-     * Draw tooltip
+     * Draws the Test Image tooltip and records its close button for hit testing.
      *
-     * @param gc gc
+     * @param gc graphics context of the Test Image canvas
      */
     public void drawTooltip(GraphicsContext gc) {
         gc.save();
@@ -736,7 +706,7 @@ public class TestCanvas {
         double closeBtnSize = 18;
         double closeBtnX = x + boxWidth - closeBtnSize - 6;
         double closeBtnY = y + 6;
-        this.closeBtnBounds = drawCloseButton(closeBtnX, closeBtnY, closeBtnSize);
+        this.closeBtnBounds = drawCloseButton(gc, closeBtnX, closeBtnY, closeBtnSize);
         double textY = y + padding + (boxHeight - 2 * padding - textHeight) / 2 + lineHeights[0] / 2;
         for (int i = 0; i < lines.length; i++) {
             gc.setFill(Color.WHITE);
@@ -858,16 +828,12 @@ public class TestCanvas {
     }
 
     /**
-     * Renders the LED layout test pattern or the active capture preview.
+     * Renders the capture preview or LED layout independently of the diagnostic panel.
      *
      * @param conf       configuration supplying the monitor dimensions and LED layout
      * @param saturation zero-based index of the selected test saturation preset
      */
     public void drawTestShapes(Configuration conf, int saturation) {
-        if (isRleOverlayOnlyMode()) {
-            rleVisualMapHandler.drawOverlayOnly();
-            return;
-        }
         if (GuiSingleton.getInstance().isShowLiveCapture()) {
             drawLiveCapture();
             return;
@@ -910,9 +876,6 @@ public class TestCanvas {
         if (tooltipVisible) {
             drawTooltip(gc);
         }
-        if (rleVisualMapVisible) {
-            rleVisualMapHandler.drawRleVisualMap();
-        }
     }
 
     /**
@@ -946,22 +909,6 @@ public class TestCanvas {
         }
     }
 
-    public void updateStageBounds() {
-        rleVisualMapHandler.updateStageBounds();
-    }
-
-    public void startOverlayOnlyMode() {
-        rleVisualMapHandler.startOverlayOnlyMode();
-    }
-
-    public void stopOverlayOnlyMode() {
-        rleVisualMapHandler.stopOverlayOnlyMode();
-    }
-
-    public void drawOverlayOnly() {
-        rleVisualMapHandler.drawOverlayOnly();
-    }
-
     /**
      * Start a periodic refresh that redraws the latest GStreamer capture as the test canvas
      * background. Needed because the capture is produced asynchronously after the stage is shown.
@@ -981,7 +928,7 @@ public class TestCanvas {
     }
 
     /**
-     * Redraw the canvas with the latest GStreamer capture frame.
+     * Refreshes the visible live preview even when diagnostics are also running.
      */
     private void refreshCaptureBackground() {
         if (!GuiSingleton.getInstance().isShowLiveCapture()) {
