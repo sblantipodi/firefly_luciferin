@@ -255,13 +255,12 @@ great community.
 It is designed as a **universal LED controller**, with hundreds of features that go well beyond dynamic ambient
 lighting.
 
-Luciferin takes the opposite approach: **Glow Worm does one thing, and does it in a tailor-made way**. This allows
+Luciferin takes a different approach: **Glow Worm does one thing, and does it in a tailor-made way**. This allows
 Luciferin to:
 
-- **evolve the protocol freely**, without the constraints of a large installed base that has nothing to do with ambient
-  lighting, whenever security, speed, or new technologies call for it.
+- **evolve the protocol and adopt new hardware freely** whenever security, speed, or new technologies call for it,
+  because it only has to serve one use case.
 - **optimize the protocol and the streaming pipeline** specifically for ambient lighting.
-- **quickly adopt new hardware** and new networking and security features.
 - offer a **one-click Web Installer** and **automatic updates**.
 
 Glow Worm runs on the same hardware as WLED, so **there is no need to buy anything new**: if you already have a
