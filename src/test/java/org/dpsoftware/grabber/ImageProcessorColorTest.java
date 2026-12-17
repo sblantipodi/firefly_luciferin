@@ -29,6 +29,7 @@ import org.dpsoftware.config.WhiteBalance;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.TestCanvas;
 import org.dpsoftware.gui.controllers.ColorCorrectionDialogController;
+import org.dpsoftware.gui.controllers.options.ColorCorrectionOptions;
 import org.dpsoftware.gui.tc.RleVisualMapHandler;
 import org.dpsoftware.lut.CubeLutToneMap;
 import org.dpsoftware.utilities.ColorUtilities;
@@ -315,15 +316,42 @@ class ImageProcessorColorTest {
     }
 
     /**
-     * Compares the legacy preview with highlight-only RGBW extraction using the active gamma.
+     * Checks that toggling highlight-only correction preserves the 50 percent gray sample at neutral gains.
+     *
+     * @param automatic     whether to use the adaptive gamma of 1.8 instead of the fixed gamma of 2.2
+     * @param expectedWhite expected white LED value after gamma correction
+     */
+    @ParameterizedTest
+    @CsvSource({"false,56", "true,74"})
+    void neutralWhiteBalanceKeepsMidGrayPreviewStable(boolean automatic, int expectedWhite) {
+        mockedInstance.config.setBrightness(255);
+        mockedInstance.config.setColorMode(2);
+        mockedInstance.config.setEnableAutomaticGamma(automatic);
+        Color sample = ColorCorrectionOptions.sliderSampleColor(ColorCorrectionOptions.SAMPLE_GRAY_START + 50, 1.0F);
+        long previous = ImageProcessor.currentGammaAtomic.getAndSet(Double.doubleToLongBits(1.8));
+        try {
+            for (boolean highlightsOnly : new boolean[]{false, true}) {
+                mockedInstance.config.setWhiteBalance(new WhiteBalance(100, 100, 100, highlightsOnly));
+                var preview = ColorUtilities.calculateRgbMode(sample.getRed(), sample.getGreen(), sample.getBlue());
+                assertArrayEquals(new int[]{0, 0, 0, expectedWhite},
+                        new int[]{preview.getRed(), preview.getGreen(), preview.getBlue(), preview.getWhite()});
+            }
+        } finally {
+            ImageProcessor.currentGammaAtomic.set(previous);
+        }
+    }
+
+    /**
+     * Checks that both white-balance modes use the same gamma before applying their respective gains.
      */
     @Test
-    void highlightPreviewSharesTheOutputThresholdAndLeavesGlobalPreviewUnchanged() {
+    void whiteBalancePreviewAppliesGammaBeforeGlobalAndHighlightCorrection() {
         mockedInstance.config.setBrightness(255);
         mockedInstance.config.setColorMode(2);
         mockedInstance.config.setWhiteBalance(new WhiteBalance(100, 92, 100));
         var global = ColorUtilities.calculateRgbMode(230, 230, 230);
-        assertEquals(212, global.getWhite());
+        assertArrayEquals(new int[]{16, 0, 16, 187},
+                new int[]{global.getRed(), global.getGreen(), global.getBlue(), global.getWhite()});
 
         mockedInstance.config.setWhiteBalance(new WhiteBalance(100, 92, 100, true));
         var threshold = ColorUtilities.calculateRgbMode(204, 204, 204);

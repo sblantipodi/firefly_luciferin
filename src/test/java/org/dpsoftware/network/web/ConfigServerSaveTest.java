@@ -141,7 +141,7 @@ class ConfigServerSaveTest {
     }
 
     /**
-     * Checks that live preview accepts a full hue turn and applies white balance before RGBW extraction.
+     * Checks that live preview accepts a full hue turn and applies gamma and white balance before RGBW extraction.
      *
      * @param hue            reference hue angle selected in the web interface
      * @param redHue         adjustment applied to the red sector
@@ -152,14 +152,16 @@ class ConfigServerSaveTest {
      * @throws Exception if the handler or its response cannot be read
      */
     @ParameterizedTest
-    @CsvSource({"0, 0, 255, 0, 59, 59", "120, 0, 0, 255, 64, 176",
-            "350, 20, 255, 0, 64, 78", "360, 0, 255, 0, 59, 59"})
+    @CsvSource({"0, 0, 255, 0, 11, 11", "120, 0, 0, 255, 12, 124",
+            "350, 20, 255, 0, 12, 21", "360, 0, 255, 0, 11, 11"})
     void previewsLiveCalibrationWithoutWritingTheProfile(int hue, int redHue, int beforeRed, int beforeGreen,
                                                          int white, int displayedGreen) throws Exception {
         MainSingleton main = new MainSingleton();
         main.config = new Configuration();
         main.config.setColorMode(2);
         main.config.setBrightness(255);
+        main.config.setEnableAutomaticGamma(false);
+        main.config.setGamma(2.2);
         try (var singleton = mockStatic(MainSingleton.class);
              var storage = mockConstruction(StorageManager.class)) {
             singleton.when(MainSingleton::getInstance).thenReturn(main);

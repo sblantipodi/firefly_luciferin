@@ -350,9 +350,9 @@ public class ColorUtilities {
     }
 
     /**
-     * Estimates the LED channel values for the preview using the configured temperature, white balance,
-     * brightness, and RGB or RGBW mode. Highlight-only correction uses the effective capture gamma
-     * for both the sample and the 80 percent threshold.
+     * Estimates the LED channel values for the preview using the effective capture gamma, temperature,
+     * white balance, brightness, and RGB or RGBW mode. Highlight-only correction uses the same gamma
+     * for the 80 percent threshold as for the sample.
      *
      * @param r input red component on the 0 to 255 scale
      * @param g input green component on the 0 to 255 scale
@@ -362,12 +362,8 @@ public class ColorUtilities {
     public static ColorRGBW calculateRgbMode(int r, int g, int b) {
         Configuration config = MainSingleton.getInstance().config;
         WhiteBalance balance = config.getWhiteBalance();
-        ColorFloat sample = new ColorFloat(r, g, b);
-        double gamma = 1.0;
-        if (balance.highlightsOnly()) {
-            gamma = ImageProcessor.effectiveGamma(config);
-            sample = ImageProcessor.gammaCorrection(sample, gamma);
-        }
+        double gamma = ImageProcessor.effectiveGamma(config);
+        ColorFloat sample = ImageProcessor.gammaCorrection(new ColorFloat(r, g, b), gamma);
         Color adjusted = balance.apply(ImageProcessor.applyWhiteTemperature(sample, config.getWhiteTemperature()).toColor(), gamma);
         r = adjusted.getRed();
         g = adjusted.getGreen();
