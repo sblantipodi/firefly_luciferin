@@ -102,6 +102,8 @@ public class Configuration implements Cloneable {
     private double gamma = Double.parseDouble(Enums.Gamma.GAMMA_22.getGamma());
     private String gammaLevel = Enums.GammaLevel.LOW.getBaseI18n();
     private boolean enableAutomaticGamma = true;
+    // Spatial dithering, preserves the hue of very dark colors
+    private boolean dithering = false;
     private String gapTypeSide = Constants.GAP_TYPE_DEFAULT_SIDE;
     private String gapTypeTopBottom = Constants.GAP_TYPE_DEFAULT_TOP_BOTTOM;
     private String grabberAreaTopBottom = Constants.GRABBER_AREA_TOP_BOTTOM_DEFAULT;

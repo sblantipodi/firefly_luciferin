@@ -351,10 +351,11 @@ public class PipelineManager {
     public static void offerToTheQueue(org.dpsoftware.grabber.ColorFloat[] ledsFloat) {
         ImageProcessor.exponentialMovingAverage(ledsFloat);
         ImageProcessor.adjustStripWhiteBalance(ledsFloat);
+        boolean dithering = MainSingleton.getInstance().config.isDithering();
         // Convert to 8-bit only here, final quantization point
         Color[] leds = new Color[ledsFloat.length];
         for (int i = 0; i < ledsFloat.length; i++) {
-            leds[i] = ledsFloat[i].toColor();
+            leds[i] = dithering ? ledsFloat[i].toDitheredColor(i) : ledsFloat[i].toColor();
         }
         if (CommonUtility.isSingleDeviceMultiScreen()) {
             if (NetworkSingleton.getInstance().msgClient == null) {

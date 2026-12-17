@@ -345,6 +345,7 @@ public record FieldOptions(List<Option> options, String type) {
         labels.put(WebFieldNames.BRIGHTNESS_LIMITER, CommonUtility.getWord("fxml.eyecare.brightness.limiter"));
         labels.put(WebFieldNames.ENABLE_AUTOMATIC_GAMMA, CommonUtility.getWord("fxml.gamma.enable.automatic"));
         labels.put(WebFieldNames.GAMMA_LEVEL, CommonUtility.getWord("fxml.gamma.brightness.floor"));
+        labels.put(WebFieldNames.DITHERING, CommonUtility.getWord("fxml.gamma.dithering"));
         labels.put(WebFieldNames.CHECK_FULL_SCREEN, CommonUtility.getWord("fxml.profile.fullscreen.cb"));
         labels.put(WebFieldNames.GPU_THRESHOLD, CommonUtility.getWord("fxml.profile.gpu"));
         labels.put(WebFieldNames.CPU_THRESHOLD, CommonUtility.getWord("fxml.profile.cpu"));
