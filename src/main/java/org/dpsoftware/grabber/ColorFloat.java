@@ -44,6 +44,18 @@ public record ColorFloat(float r, float g, float b) {
     }
 
     /**
+     * Convert to 8-bit with a fixed rounding offset per LED, so that neighboring LEDs average to the original color.
+     * All channels share the offset, otherwise dark grays would light up single channels.
+     *
+     * @param led index of the LED on the strip
+     */
+    public Color toDitheredColor(int led) {
+        // Golden ratio multiples spread evenly across neighbors, random offsets would form clumps
+        float offset = (float) ((led + 1) * 0.618033988749895 % 1.0) - 0.5f;
+        return new ColorFloat(r + offset, g + offset, b + offset).toColor();
+    }
+
+    /**
      * Clamp all three channels to [0, 255].
      */
     public ColorFloat clamp() {

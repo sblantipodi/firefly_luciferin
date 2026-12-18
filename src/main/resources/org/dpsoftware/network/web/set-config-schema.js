@@ -111,7 +111,8 @@ export const sections = [
             {
                 id: 'gamma', fields: [
                     {id: 'enableAutomaticGamma', type: 'checkbox', numeric: false},
-                    {id: 'gammaLevel', type: 'select'}
+                    {id: 'gammaLevel', type: 'select'},
+                    {id: 'dithering', type: 'checkbox', numeric: false}
                 ]
             },
             {

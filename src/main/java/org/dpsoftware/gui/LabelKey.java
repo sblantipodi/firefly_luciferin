@@ -179,6 +179,7 @@ public final class LabelKey {
     public static final String TOOLTIP_GAMMA = "tooltip.gamma";
     public static final String TOOLTIP_GAMMA_ENABLE_AUTO = "tooltip.gamma.enable.auto";
     public static final String TOOLTIP_GAMMA_LEVEL = "tooltip.gamma.level";
+    public static final String TOOLTIP_GAMMA_DITHERING = "tooltip.gamma.dithering";
     public static final String TOOLTIP_CUBE_LUT = "tooltip.cube.lut";
     public static final String CUBE_LUT_UPLOAD = "fxml.display.lut.upload";
     public static final String CUBE_LUT_UPLOAD_BUTTON = "fxml.display.lut.upload.button";
