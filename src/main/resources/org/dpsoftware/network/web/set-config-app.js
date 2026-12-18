@@ -684,6 +684,18 @@ $(function () {
             }).catch(function () {
             });
         });
+        var dithering = document.getElementById('dithering');
+        dithering.addEventListener('change', async function () {
+            var enabled = dithering.checked;
+            dithering.disabled = true;
+            try {
+                await sendLiveChange(dithering.id, enabled);
+            } catch {
+                dithering.checked = !enabled;
+            } finally {
+                dithering.disabled = false;
+            }
+        });
         wireSmoothingControls();
         wireLdrControls();
         document.getElementById('addProfile').addEventListener('click', addProfile);

@@ -483,7 +483,7 @@ public class ConfigServer {
     }
 
     /**
-     * Handle GET /getConfig, serializing the saved configuration to JSON.
+     * Handles GET /getConfig, returning saved settings with the live dithering state.
      *
      * @param exchange the HTTP exchange containing the request and response
      * @throws IOException when the response cannot be written
@@ -500,7 +500,7 @@ public class ConfigServer {
     }
 
     /**
-     * Serialize the configuration to JSON, strip the heavy/not interesting fields, and write it as the HTTP response body.
+     * Serializes the web configuration with the live dithering state and active profile.
      *
      * @param exchange the HTTP exchange to send the response on
      * @param config   the configuration to serialize
@@ -508,6 +508,11 @@ public class ConfigServer {
      */
     private void sendConfiguration(HttpExchange exchange, Configuration config) throws IOException {
         ObjectNode configNode = ConfigurationPayload.toWebConfig(config);
+        MainSingleton main = MainSingleton.getInstance();
+        Configuration runningConfig = main.config;
+        if (runningConfig != null) {
+            configNode.put(WebFieldNames.DITHERING, runningConfig.isDithering());
+        }
         if (config.isFullFirmware()) {
             EyeCareOptions.firmwareLdrControls().ifPresent(controls -> {
                 configNode.put(WebFieldNames.ENABLE_LDR, controls.enabled());
@@ -517,7 +522,7 @@ public class ConfigServer {
             });
         }
         // Include the active non-default profile.
-        String profileArg = MainSingleton.getInstance().profileArg;
+        String profileArg = main.profileArg;
         if (profileArg != null && !profileArg.isEmpty()
                 && !LabelKey.DEFAULT.equals(profileArg)
                 && !CommonUtility.getWord(LabelKey.DEFAULT).equals(profileArg)) {
@@ -841,6 +846,15 @@ public class ConfigServer {
      * @throws IllegalArgumentException if a required value is missing or invalid
      */
     private void applyComboChange(String comboName, JsonNode value) {
+        if (WebFieldNames.DITHERING.equals(comboName)) {
+            if (value == null || !value.isBoolean()) {
+                throw new IllegalArgumentException(WebFieldNames.DITHERING + " must be boolean");
+            }
+            synchronized (configSaveLock) {
+                MainSingleton.getInstance().config.setDithering(value.booleanValue());
+            }
+            return;
+        }
         if (WebFieldNames.ENABLE_AUTOMATIC_GAMMA.equals(comboName)
                 || WebFieldNames.GAMMA_LEVEL.equals(comboName)) {
             if (value == null || value.isNull()) throw new IllegalArgumentException("Missing adaptive gamma value");

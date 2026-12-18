@@ -141,6 +141,49 @@ class ConfigServerSaveTest {
     }
 
     /**
+     * Checks that live dithering updates only the running configuration and rejects non-boolean edits.
+     *
+     * @param value        JSON token sent as the new setting
+     * @param initialState dithering setting before the request
+     * @param status       expected HTTP response status
+     * @param enabled      expected dithering state after the request
+     * @throws Exception if the test cannot invoke the HTTP handler
+     */
+    @ParameterizedTest
+    @CsvSource({"true, false, 200, true", "false, true, 200, false", "1, false, 400, false", "null, true, 400, true"})
+    void appliesLiveDitheringWithoutSavingOrRestarting(String value, boolean initialState, int status, boolean enabled) throws Exception {
+        MainSingleton main = new MainSingleton();
+        Configuration config = new Configuration();
+        config.setDithering(initialState);
+        main.config = config;
+        main.RUNNING = true;
+        try (var singleton = mockStatic(MainSingleton.class);
+             var pipeline = mockStatic(PipelineManager.class);
+             var storage = mockConstruction(StorageManager.class)) {
+            singleton.when(MainSingleton::getInstance).thenReturn(main);
+            var exchange = mock(HttpExchange.class);
+            var payload = CommonUtility.JSON_MAPPER.createObjectNode();
+            payload.put(WebFieldNames.COMBO_NAME, WebFieldNames.DITHERING);
+            payload.set(WebFieldNames.VALUE, CommonUtility.JSON_MAPPER.readTree(value));
+            when(exchange.getRequestBody()).thenReturn(new ByteArrayInputStream(
+                    CommonUtility.JSON_MAPPER.writeValueAsBytes(payload)));
+            when(exchange.getResponseHeaders()).thenReturn(new Headers());
+            when(exchange.getResponseBody()).thenReturn(new ByteArrayOutputStream());
+            var server = new ConfigServer();
+            var handler = ConfigServer.class.getDeclaredMethod("handleComboChange", HttpExchange.class);
+            handler.setAccessible(true);
+
+            handler.invoke(server, exchange);
+
+            verify(exchange).sendResponseHeaders(eq(status), anyLong());
+            verifyNoInteractions(storage.constructed().getFirst());
+            pipeline.verifyNoInteractions();
+            assertSame(config, main.config);
+            assertEquals(enabled, config.isDithering());
+        }
+    }
+
+    /**
      * Checks that live preview accepts a full hue turn and applies gamma and white balance before RGBW extraction.
      *
      * @param hue            reference hue angle selected in the web interface

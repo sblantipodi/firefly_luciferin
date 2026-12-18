@@ -103,7 +103,7 @@ public class Configuration implements Cloneable {
     private String gammaLevel = Enums.GammaLevel.LOW.getBaseI18n();
     private boolean enableAutomaticGamma = true;
     // Spatial dithering, preserves the hue of very dark colors
-    private boolean dithering = false;
+    private volatile boolean dithering = false;
     private String gapTypeSide = Constants.GAP_TYPE_DEFAULT_SIDE;
     private String gapTypeTopBottom = Constants.GAP_TYPE_DEFAULT_TOP_BOTTOM;
     private String grabberAreaTopBottom = Constants.GRABBER_AREA_TOP_BOTTOM_DEFAULT;
@@ -288,7 +288,16 @@ public class Configuration implements Cloneable {
      * @return true for a dithered UDP capture with at least one satellite
      */
     public boolean needsSatelliteSamples() {
-        return dithering && fullFirmware && wirelessStream && Enums.StreamType.UDP.getStreamType().equals(streamType)
+        return dithering && hasUdpSatellites();
+    }
+
+    /**
+     * Checks the destination independently of the live dithering setting.
+     *
+     * @return true when UDP streaming includes at least one satellite
+     */
+    public boolean hasUdpSatellites() {
+        return fullFirmware && wirelessStream && Enums.StreamType.UDP.getStreamType().equals(streamType)
                 && satellites != null && !satellites.isEmpty();
     }
 

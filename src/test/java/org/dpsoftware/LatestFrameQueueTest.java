@@ -21,6 +21,10 @@
 */
 package org.dpsoftware;
 
+import org.dpsoftware.config.Configuration;
+import org.dpsoftware.config.Enums;
+import org.dpsoftware.grabber.ColorFloat;
+import org.dpsoftware.gui.elements.Satellite;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -32,6 +36,42 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(10)
 class LatestFrameQueueTest {
+    /**
+     * Checks that an unchanged Wayland capture follows live dithering toggles,
+     * including the samples used to render UDP satellites.
+     */
+    @Test
+    void waylandKeepaliveUsesLiveDitheringSetting() {
+        MainSingleton main = new MainSingleton();
+        main.sharedQueue = new LinkedBlockingQueue<>(1);
+        main.config = new Configuration();
+        main.config.setFullFirmware(true);
+        main.config.setWirelessStream(true);
+        main.config.setStreamType(Enums.StreamType.UDP.getStreamType());
+        main.config.getSatellites().put("satellite", new Satellite());
+        ColorFloat dim = new ColorFloat(0.4f, 0.4f, 0.4f);
+        ColorFloat[] samples = {dim, dim};
+        Color[] rounded = {Color.BLACK, Color.BLACK};
+        main.offerLatestFrame(MainSingleton.LedFrame.fromCapture(samples, main.config, true));
+        assertArrayEquals(rounded, main.sharedQueue.remove().colors());
+        samples[0] = ColorFloat.BLACK;
+
+        main.config.setDithering(true);
+        assertTrue(main.offerKeepaliveFrame());
+        MainSingleton.LedFrame dithered = main.sharedQueue.remove();
+        assertArrayEquals(new Color[]{new Color(1, 1, 1), Color.BLACK}, dithered.colors());
+        assertArrayEquals(new ColorFloat[]{dim, dim}, dithered.satelliteSource());
+        assertSame(dithered.replaySource(), dithered.satelliteSource());
+        assertTrue(main.offerKeepaliveFrame());
+        assertSame(dithered, main.sharedQueue.remove());
+
+        main.config.setDithering(false);
+        assertTrue(main.offerKeepaliveFrame());
+        MainSingleton.LedFrame reset = main.sharedQueue.remove();
+        assertArrayEquals(rounded, reset.colors());
+        assertNull(reset.satelliteSource());
+    }
+
     /**
      * Checks that keepalives use the newest published frame and cannot displace pending output.
      *

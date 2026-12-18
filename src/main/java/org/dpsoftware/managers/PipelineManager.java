@@ -74,6 +74,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Slf4j
 public class PipelineManager {
 
+    private static final boolean WAYLAND_SESSION = NativeExecutor.isWayland();
+
     public ScheduledExecutorService scheduledExecutorService;
     UpgradeManager upgradeManager = new UpgradeManager();
 
@@ -341,7 +343,8 @@ public class PipelineManager {
 
     /**
      * Applies EMA and color temperature before publishing the primary strip and any
-     * full precision satellite samples. Shared strips are assembled by the main instance.
+     * full precision satellite samples. Retains the samples locally when Wayland may
+     * replay the frame. Shared strips are assembled by the main instance.
      *
      * @param ledsFloat color floats [0..255] to be sent to the LED strip
      */
@@ -357,12 +360,8 @@ public class PipelineManager {
             }
             client.sendMessage(MessageClient.encodeFrame(main.whoAmI, ledsFloat, config));
         } else {
-            Color[] leds = new Color[ledsFloat.length];
-            boolean dithering = config.isDithering();
-            for (int i = 0; i < ledsFloat.length; i++) {
-                leds[i] = dithering ? ledsFloat[i].toDitheredColor(i) : ledsFloat[i].toColor();
-            }
-            main.offerLatestFrame(leds, config.needsSatelliteSamples() ? ledsFloat.clone() : null);
+            boolean retainForReplay = WAYLAND_SESSION && !main.isHeadlessMode();
+            main.offerLatestFrame(MainSingleton.LedFrame.fromCapture(ledsFloat, config, retainForReplay));
         }
     }
 

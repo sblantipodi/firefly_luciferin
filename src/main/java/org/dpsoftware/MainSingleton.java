@@ -131,15 +131,23 @@ public class MainSingleton {
     }
 
     /**
-     * Publishes a frame without waiting for the consumer. Replacing pending output
-     * and selecting the Wayland replay source are one operation across producers.
+     * Publishes precomputed colors, including frames assembled from multiple monitors.
      *
      * @param colors          primary strip colors transferred to the queue
      * @param satelliteSource matching floating-point samples, or null for 8-bit output only
      */
     public void offerLatestFrame(Color[] colors, ColorFloat[] satelliteSource) {
+        offerLatestFrame(new LedFrame(colors, satelliteSource));
+    }
+
+    /**
+     * Replaces pending output and the Wayland replay source in one operation across producers.
+     *
+     * @param frame newest frame to publish
+     */
+    public void offerLatestFrame(LedFrame frame) {
         synchronized (frameQueueLock) {
-            latestFrame = new LedFrame(colors, satelliteSource);
+            latestFrame = frame;
             while (!sharedQueue.offer(latestFrame)) {
                 sharedQueue.poll();
             }
@@ -148,12 +156,20 @@ public class MainSingleton {
 
     /**
      * Replays the latest capture on Wayland only when no newer output is pending.
+     * Refreshes the 8-bit colors after a live dithering change when the source samples are available.
      *
      * @return true if the replay was queued
      */
     public boolean offerKeepaliveFrame() {
         synchronized (frameQueueLock) {
-            return latestFrame != null && sharedQueue.offer(latestFrame);
+            if (latestFrame == null || !sharedQueue.isEmpty()) {
+                return false;
+            }
+            Configuration current = config;
+            if (latestFrame.replaySource() != null && latestFrame.dithered() != current.isDithering()) {
+                latestFrame = LedFrame.fromCapture(latestFrame.replaySource(), current, true);
+            }
+            return sharedQueue.offer(latestFrame);
         }
     }
 
@@ -168,12 +184,43 @@ public class MainSingleton {
     }
 
     /**
-     * Both arrays belong to the same capture, even when the queue drops older frames.
+     * Keeps the output and any retained samples together when the queue drops older frames.
      *
      * @param colors primary strip colors before reordering and output corrections
      * @param satelliteSource original samples for independent dithering, or null for 8-bit output only
+     * @param replaySource original samples for Wayland keepalives, or null for precomputed output
+     * @param dithered rounding mode used for the replayable capture
      */
-    public record LedFrame(Color[] colors, ColorFloat[] satelliteSource) {
+    public record LedFrame(Color[] colors, ColorFloat[] satelliteSource, ColorFloat[] replaySource, boolean dithered) {
+        /**
+         * Wraps precomputed output that can be replayed as supplied.
+         *
+         * @param colors          primary strip colors
+         * @param satelliteSource floating-point samples for satellites, or null if unused
+         */
+        public LedFrame(Color[] colors, ColorFloat[] satelliteSource) {
+            this(colors, satelliteSource, null, false);
+        }
+
+        /**
+         * Rounds a local capture using one dithering setting for the entire frame.
+         * Satellites and Wayland share a single snapshot when both need the samples.
+         *
+         * @param samples         RGB samples after smoothing and color temperature correction
+         * @param config          current output settings
+         * @param retainForReplay whether Wayland may need to round the same capture again
+         * @return the frame in capture order
+         */
+        public static LedFrame fromCapture(ColorFloat[] samples, Configuration config, boolean retainForReplay) {
+            boolean dither = config.isDithering();
+            boolean forSatellites = dither && config.hasUdpSatellites();
+            Color[] colors = new Color[samples.length];
+            for (int i = 0; i < samples.length; i++) {
+                colors[i] = dither ? samples[i].toDitheredColor(i) : samples[i].toColor();
+            }
+            ColorFloat[] snapshot = retainForReplay || forSatellites ? samples.clone() : null;
+            return new LedFrame(colors, forSatellites ? snapshot : null, retainForReplay ? snapshot : null, dither);
+        }
     }
 
 }
