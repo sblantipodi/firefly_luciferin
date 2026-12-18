@@ -283,6 +283,16 @@ public class Configuration implements Cloneable {
     }
 
     /**
+     * Determines whether the output needs full precision samples for satellite resampling.
+     *
+     * @return true for a dithered UDP capture with at least one satellite
+     */
+    public boolean needsSatelliteSamples() {
+        return dithering && fullFirmware && wirelessStream && Enums.StreamType.UDP.getStreamType().equals(streamType)
+                && satellites != null && !satellites.isEmpty();
+    }
+
+    /**
      * Set the LED state and update the tray icon for the active configuration.
      *
      * @param toggleLed LED switch

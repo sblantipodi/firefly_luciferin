@@ -27,6 +27,7 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.dpsoftware.audio.AudioSingleton;
 import org.dpsoftware.config.*;
+import org.dpsoftware.grabber.ColorFloat;
 import org.dpsoftware.grabber.GrabberManager;
 import org.dpsoftware.grabber.GrabberSingleton;
 import org.dpsoftware.grabber.ImageProcessor;
@@ -51,8 +52,10 @@ import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.util.*;
-import java.util.List;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Locale;
+import java.util.ResourceBundle;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -442,33 +445,17 @@ public class FireflyLuciferin {
     }
 
     /**
-     * Register the shutdown hook and schedule power saving, night light and profile checks.
-     * Only desktop sessions on Wayland need the periodic keepalive frames.
+     * Applies the same white balance and peak limit to each independently quantized strip.
+     *
+     * @param leds quantized colors for one output
+     * @param config profile containing the output corrections
+     * @param brightness brightness sent to the firmware
+     * @return the corrected RGB frame, retaining the original array when possible
      */
-    @SuppressWarnings("all")
-    private void scheduleBackgroundTasks() {
-        MainSingleton main = MainSingleton.getInstance();
-        // Wayland only, create a task that pings Glow Worm device every 2 seconds, this is needed because wayland stops sending
-        // updates to the device when the image on the screen is still.
-        if (!main.isHeadlessMode() && NativeExecutor.isWayland()) {
-            ScheduledExecutorService waylandScheduledExecutorService = Executors.newScheduledThreadPool(1);
-            Runnable waylandTask = () -> {
-                if (main.RUNNING && main.FPS_PRODUCER == 0
-                        && main.lastLedColor != null && main.lastLedColor.length > 0) {
-                    Collections.reverse(Arrays.asList(main.lastLedColor));
-                    main.offerKeepaliveFrame(main.lastLedColor);
-                }
-            };
-            waylandScheduledExecutorService.scheduleAtFixedRate(waylandTask, 0, 200, TimeUnit.MILLISECONDS);
-        }
-        NativeExecutor.addShutdownHook();
-        if (!main.getConfig().isMultiScreenSingleDevice() || CommonUtility.isSingleDeviceMainInstance()) {
-            powerSavingManager.addPowerSavingTask();
-        }
-        if (main.getConfig().getNightLight() != null && main.getConfig().getNightLight().equals(Enums.NightLight.AUTO.getBaseI18n())) {
-            GrabberSingleton.getInstance().getNightLightExecutor().scheduleAtFixedRate(GrabberSingleton.getInstance().getNightLightTask(), 0, 5, TimeUnit.SECONDS);
-        }
-        ProfileManager.getInstance().manageExecProfiles();
+    public static Color[] correctOutputColors(Color[] leds, Configuration config, int brightness) {
+        Color[] corrected = config.getWhiteBalance().apply(leds, ImageProcessor.effectiveGamma(config));
+        float peak = config.getBrightnessLimiter();
+        return peak < 1.0f ? capFrameBrightness(corrected, config.isEnableLDR() ? 255 : brightness, peak) : corrected;
     }
 
     /**
@@ -564,49 +551,75 @@ public class FireflyLuciferin {
     }
 
     /**
-     * Applies global or highlight-only white balance and the peak brightness limit before sending an LED frame.
+     * Register the shutdown hook and schedule power saving, night light and profile checks.
+     * Only desktop sessions on Wayland need the periodic keepalive frames.
+     */
+    @SuppressWarnings("all")
+    private void scheduleBackgroundTasks() {
+        MainSingleton main = MainSingleton.getInstance();
+        // Wayland can stop delivering frames when the image is still.
+        if (!main.isHeadlessMode() && NativeExecutor.isWayland()) {
+            ScheduledExecutorService waylandScheduledExecutorService = Executors.newScheduledThreadPool(1);
+            Runnable waylandTask = () -> {
+                if (main.RUNNING && main.FPS_PRODUCER == 0) {
+                    main.offerKeepaliveFrame();
+                }
+            };
+            waylandScheduledExecutorService.scheduleAtFixedRate(waylandTask, 0, 200, TimeUnit.MILLISECONDS);
+        }
+        NativeExecutor.addShutdownHook();
+        if (!main.getConfig().isMultiScreenSingleDevice() || CommonUtility.isSingleDeviceMainInstance()) {
+            powerSavingManager.addPowerSavingTask();
+        }
+        if (main.getConfig().getNightLight() != null && main.getConfig().getNightLight().equals(Enums.NightLight.AUTO.getBaseI18n())) {
+            GrabberSingleton.getInstance().getNightLightExecutor().scheduleAtFixedRate(GrabberSingleton.getInstance().getNightLightTask(), 0, 5, TimeUnit.SECONDS);
+        }
+        ProfileManager.getInstance().manageExecProfiles();
+    }
+
+    /**
+     * Sends a frame without changing the capture order retained for Wayland replays.
      * UDP sends the full strip directly to the binary encoder. Only MQTT builds text chunks.
      * USB and UDP frames count toward consumer FPS after a successful primary write.
      *
-     * @param leds source LED colors before strip orientation and output correction
+     * @param frame primary colors and optional satellite samples in capture order
      * @throws IOException if the serial frame cannot be written
      * @throws IllegalArgumentException if a UDP frame exceeds the GlowStream wire limits
      */
-    private void sendColors(Color[] leds) throws IOException {
+    private void sendColors(MainSingleton.LedFrame frame) throws IOException {
         MainSingleton main = MainSingleton.getInstance();
-        if (!Enums.PowerSaving.DISABLED.equals(LocalizedEnum.fromBaseStr(Enums.PowerSaving.class, main.getConfig().getPowerSaving()))) {
+        Configuration config = main.getConfig();
+        Color[] leds = frame.colors();
+        ColorFloat[] satelliteSource = frame.satelliteSource();
+        if (!Enums.PowerSaving.DISABLED.equals(LocalizedEnum.fromBaseStr(Enums.PowerSaving.class, config.getPowerSaving()))) {
             if (powerSavingManager.isUnlockCheckLedDuplication()) {
                 powerSavingManager.setUnlockCheckLedDuplication(false);
                 powerSavingManager.checkForLedDuplication(leds);
             }
             if (powerSavingManager.isShutDownLedStrip() || powerSavingManager.isScreenSaverRunning()) {
-                Arrays.fill(leds, new Color(0, 0, 0));
+                leds = new Color[leds.length];
+                Arrays.fill(leds, Color.BLACK);
+                if (satelliteSource != null) {
+                    satelliteSource = new ColorFloat[leds.length];
+                    Arrays.fill(satelliteSource, ColorFloat.BLACK);
+                }
             }
         }
-        if (Enums.Orientation.CLOCKWISE.equals((LocalizedEnum.fromBaseStr(Enums.Orientation.class, main.getConfig().getOrientation())))) {
-            Collections.reverse(Arrays.asList(leds));
+        boolean clockwise = Enums.Orientation.CLOCKWISE.equals(LocalizedEnum.fromBaseStr(Enums.Orientation.class, config.getOrientation()));
+        if (clockwise || config.getLedStartOffset() > 0) {
+            leds = leds.clone();
+            var strip = Arrays.asList(leds);
+            if (clockwise) Collections.reverse(strip);
+            if (config.getLedStartOffset() > 0) Collections.rotate(strip, -config.getLedStartOffset());
         }
-        if (main.getConfig().getLedStartOffset() > 0) {
-            List<Color> tempList = new ArrayList<>();
-            List<Color> tempListHead = Arrays.asList(leds).subList(main.getConfig().getLedStartOffset(), leds.length);
-            List<Color> tempListTail = Arrays.asList(leds).subList(0, main.getConfig().getLedStartOffset());
-            tempList.addAll(tempListHead);
-            tempList.addAll(tempListTail);
-            leds = tempList.toArray(leds);
-        }
-        if (leds != null && leds.length > 0 && leds[0] != null) {
-            Configuration config = main.getConfig();
-            // Glow Worm derives the RGBW white channel from the corrected RGB values.
-            leds = config.getWhiteBalance().apply(leds, ImageProcessor.effectiveGamma(config));
+        if (leds.length > 0 && leds[0] != null) {
             boolean wireless = config.isFullFirmware() && config.isWirelessStream();
             boolean udp = wireless && Enums.StreamType.UDP.getStreamType().equals(config.getStreamType());
             float peak = config.getBrightnessLimiter();
             int brightness = udp || (peak < 1.0f && !config.isEnableLDR()) ? getFrameBrightness() : 255;
-            if (peak < 1.0f) {
-                leds = capFrameBrightness(leds, config.isEnableLDR() ? 255 : brightness, peak);
-            }
+            leds = correctOutputColors(leds, config, brightness);
             if (udp) {
-                if (!NetworkManager.streamUdp(leds, brightness)) return;
+                if (!NetworkManager.streamUdp(leds, brightness, satelliteSource)) return;
             } else if (wireless) {
                 int i = 0;
                 if (main.ledNumber < Constants.FIRST_CHUNK || !Constants.JSON_STREAM) {
@@ -694,35 +707,36 @@ public class FireflyLuciferin {
     }
 
     /**
-     * Fast consumer
+     * Sends the newest complete frame, preserving its original order for keepalives.
+     *
+     * @throws InterruptedException if interrupted while waiting for the next frame
+     * @throws IOException if a serial write fails
      */
     @SuppressWarnings("InfiniteLoopStatement")
     void consume() throws InterruptedException, IOException {
-        boolean isWayland = NativeExecutor.isWayland();
         boolean multiMonitorLedStripOrdering = false;
         MainSingleton main = MainSingleton.getInstance();
         while (true) {
-            Color[] colorArray = main.sharedQueue.take();
-            if (isWayland) main.lastLedColor = colorArray;
+            MainSingleton.LedFrame frame = main.sharedQueue.take();
             if (main.RUNNING) {
                 if (CommonUtility.isSingleDeviceMultiScreen()) {
-                    if (colorArray.length == NetworkSingleton.getInstance().totalLedNum) {
+                    if (frame.colors().length == NetworkSingleton.getInstance().totalLedNum) {
                         if (NetworkSingleton.getInstance().isLedOrderRequired()) {
                             if (!multiMonitorLedStripOrdering) {
                                 multiMonitorLedStripOrdering = true;
                                 log.info("Using custom ordering");
                             }
-                            NetworkSingleton.getInstance().orderArray(colorArray);
+                            frame = NetworkSingleton.getInstance().orderFrame(frame);
                         } else {
                             if (multiMonitorLedStripOrdering) {
                                 multiMonitorLedStripOrdering = false;
                                 log.info("Using normal ordering");
                             }
                         }
-                        sendColors(colorArray);
+                        sendColors(frame);
                     }
-                } else if (colorArray.length == main.ledNumber) {
-                    sendColors(colorArray);
+                } else if (frame.colors().length == main.ledNumber) {
+                    sendColors(frame);
                 }
             }
         }

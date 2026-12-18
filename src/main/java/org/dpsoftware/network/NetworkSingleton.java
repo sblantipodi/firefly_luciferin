@@ -30,13 +30,13 @@ import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Enums;
 import org.dpsoftware.config.LocalizedEnum;
+import org.dpsoftware.grabber.ColorFloat;
 import org.dpsoftware.grabber.GrabberSingleton;
 import org.dpsoftware.utilities.CommonUtility;
 
 import java.awt.*;
 import java.util.*;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -57,7 +57,7 @@ public class NetworkSingleton {
     }
 
     public boolean udpBroadcastReceiverRunning = false;
-    public MessageClient msgClient;
+    public final MessageClient msgClient = new MessageClient();
     public boolean closeServer = false;
     public int totalLedNum = MainSingleton.getInstance().ledNumber;
     public MessageServer messageServer;
@@ -100,14 +100,13 @@ public class NetworkSingleton {
     }
 
     /**
-     * Orders the zoned list based on the zones and monitor numbers.
-     * This method will reorder the colors according to the zones and monitor numbers.
+     * Orders captured positions by zone and monitor number.
      *
-     * @param zonedList   List of ZonedLedCoordinate objects containing zone and color information.
+     * @param zonedList   List of ZonedLedCoordinate objects containing zones and source indices.
      * @param config2     Configuration for the second monitor (central).
-     * @param orderedList List to store the ordered colors.
+     * @param orderedList Destination order shared by the primary and satellite samples.
      */
-    private static void orderZonedList(List<ZonedLedCoordinate> zonedList, Configuration config2, List<Color> orderedList) {
+    private static void orderZonedList(List<ZonedLedCoordinate> zonedList, Configuration config2, List<ZonedLedCoordinate> orderedList) {
         // Find elements with zone TOP and monitorNumber 1, 2, 3
         List<Integer> topIndices = new ArrayList<>();
         List<ZonedLedCoordinate> topElements = new ArrayList<>();
@@ -131,7 +130,7 @@ public class NetworkSingleton {
             for (Enums.PossibleZones zone : Enums.PossibleZones.values()) {
                 zonedList.forEach(zonedItem -> {
                     if (zonedItem.getZone() == zone) {
-                        orderedList.add(zonedItem.getColor());
+                        orderedList.add(zonedItem);
                     }
                 });
             }
@@ -141,58 +140,57 @@ public class NetworkSingleton {
     }
 
     /**
-     * Manage the split of the bottom row for the zoned list.
-     * This method orders the colors based on the zones and monitor numbers.
+     * Orders the positions of a three-monitor layout with a split bottom row.
      *
-     * @param zonedList   List of ZonedLedCoordinate objects containing zone and color information.
-     * @param orderedList List to store the ordered colors.
+     * @param zonedList   List of ZonedLedCoordinate objects containing zones and source indices.
+     * @param orderedList Destination order shared by the primary and satellite samples.
      */
-    private static void manageBottomRowSplit(List<ZonedLedCoordinate> zonedList, List<Color> orderedList) {
+    private static void manageBottomRowSplit(List<ZonedLedCoordinate> zonedList, List<ZonedLedCoordinate> orderedList) {
         zonedList.forEach(zonedItem -> {
             if (zonedItem.getZone() == Enums.PossibleZones.BOTTOM_RIGHT && zonedItem.getMonitorNumber() == 2) {
-                orderedList.add(zonedItem.getColor());
+                orderedList.add(zonedItem);
             }
         });
         zonedList.forEach(zonedItem -> {
             if ((zonedItem.getZone() == Enums.PossibleZones.BOTTOM || zonedItem.getZone() == Enums.PossibleZones.BOTTOM_RIGHT)
                     && zonedItem.getMonitorNumber() == 1) {
-                orderedList.add(zonedItem.getColor());
+                orderedList.add(zonedItem);
             }
         });
         zonedList.forEach(zonedItem -> {
             if (zonedItem.getZone() == Enums.PossibleZones.RIGHT && zonedItem.getMonitorNumber() == 1) {
-                orderedList.add(zonedItem.getColor());
+                orderedList.add(zonedItem);
             }
         });
         zonedList.forEach(zonedItem -> {
             if (zonedItem.getZone() == Enums.PossibleZones.TOP && zonedItem.getMonitorNumber() == 1) {
-                orderedList.add(zonedItem.getColor());
+                orderedList.add(zonedItem);
             }
         });
         zonedList.forEach(zonedItem -> {
             if (zonedItem.getZone() == Enums.PossibleZones.TOP && zonedItem.getMonitorNumber() == 2) {
-                orderedList.add(zonedItem.getColor());
+                orderedList.add(zonedItem);
             }
         });
         zonedList.forEach(zonedItem -> {
             if (zonedItem.getZone() == Enums.PossibleZones.TOP && zonedItem.getMonitorNumber() == 3) {
-                orderedList.add(zonedItem.getColor());
+                orderedList.add(zonedItem);
             }
         });
         zonedList.forEach(zonedItem -> {
             if (zonedItem.getZone() == Enums.PossibleZones.LEFT && zonedItem.getMonitorNumber() == 3) {
-                orderedList.add(zonedItem.getColor());
+                orderedList.add(zonedItem);
             }
         });
         zonedList.forEach(zonedItem -> {
             if ((zonedItem.getZone() == Enums.PossibleZones.BOTTOM || zonedItem.getZone() == Enums.PossibleZones.BOTTOM_LEFT)
                     && zonedItem.getMonitorNumber() == 3) {
-                orderedList.add(zonedItem.getColor());
+                orderedList.add(zonedItem);
             }
         });
         zonedList.forEach(zonedItem -> {
             if (zonedItem.getZone() == Enums.PossibleZones.BOTTOM_LEFT && zonedItem.getMonitorNumber() == 2) {
-                orderedList.add(zonedItem.getColor());
+                orderedList.add(zonedItem);
             }
         });
     }
@@ -442,47 +440,53 @@ public class NetworkSingleton {
     }
 
     /**
-     * Orders the array of colors based on the zoned LED coordinates.
-     * This method will reorder the colors according to the zones and monitor numbers.
+     * Maps both color arrays with one zone ordering, preserving the original frame for replays.
      *
-     * @param colorArray Array of Color objects to be ordered. Anticlockwise order by default, reverse happens before sending.
+     * @param frame frame in monitor order
+     * @return the corresponding frame in zone order, or the input if the layout is incomplete
+     */
+    public MainSingleton.LedFrame orderFrame(MainSingleton.LedFrame frame) {
+        int count = frame.colors().length;
+        Configuration[] monitors = {messageServer.getMonitorConfig1(), messageServer.getMonitorConfig2(),
+                messageServer.getMonitorConfig3()};
+        String fullscreen = Enums.AspectRatio.FULLSCREEN.getBaseI18n();
+        List<ZonedLedCoordinate> zones = new ArrayList<>(count);
+        int index = 0;
+        for (int monitor = 0; monitor < MainSingleton.getInstance().config.getMultiMonitor(); monitor++) {
+            List<ZonedLedCoordinate> positions = new ArrayList<>();
+            for (LEDCoordinate led : monitors[monitor].getLedMatrix().get(fullscreen).values()) {
+                if (CommonUtility.isCommonZone(led.getZone())) {
+                    var zone = LocalizedEnum.fromBaseStr(Enums.PossibleZones.class, led.getZone());
+                    positions.add(new ZonedLedCoordinate(monitor + 1, zone, index));
+                }
+                index++;
+            }
+            zones.addAll(0, positions);
+        }
+        List<ZonedLedCoordinate> ordered = new ArrayList<>(count);
+        orderZonedList(zones, monitors[1], ordered);
+        if (index != count || ordered.size() != count) {
+            log.debug("Custom ordering produced {} colors for {} LEDs; keeping the original order", ordered.size(), count);
+            return frame;
+        }
+        Color[] colors = new Color[count];
+        ColorFloat[] source = frame.satelliteSource() == null ? null : new ColorFloat[count];
+        for (int i = 0; i < count; i++) {
+            int from = ordered.get(i).getSourceIndex();
+            colors[i] = frame.colors()[from];
+            if (source != null) source[i] = frame.satelliteSource()[from];
+        }
+        return new MainSingleton.LedFrame(colors, source);
+    }
+
+    /**
+     * Orders a primary-only frame in place by zone and monitor number.
+     *
+     * @param colorArray colors in monitor order
      */
     public void orderArray(Color[] colorArray) {
-        Configuration config1 = NetworkSingleton.getInstance().messageServer.getMonitorConfig1();
-        Configuration config2 = NetworkSingleton.getInstance().messageServer.getMonitorConfig2();
-        Configuration config3 = NetworkSingleton.getInstance().messageServer.getMonitorConfig3();
-        List<ZonedLedCoordinate> zonedList = new ArrayList<>();
-        List<ZonedLedCoordinate> zonedList1 = new ArrayList<>();
-        List<ZonedLedCoordinate> zonedList2 = new ArrayList<>();
-        List<ZonedLedCoordinate> zonedList3 = new ArrayList<>();
-        List<Color> orderedList = new ArrayList<>();
-        AtomicInteger i = new AtomicInteger();
-        config1.getLedMatrix().get(Enums.AspectRatio.FULLSCREEN.getBaseI18n()).forEach((_, value) -> {
-            if (CommonUtility.isCommonZone(value.getZone())) {
-                zonedList1.add(new ZonedLedCoordinate(1, LocalizedEnum.fromBaseStr(Enums.PossibleZones.class, value.getZone()), colorArray[i.getAndIncrement()]));
-            }
-        });
-        config2.getLedMatrix().get(Enums.AspectRatio.FULLSCREEN.getBaseI18n()).forEach((_, value) -> {
-            if (CommonUtility.isCommonZone(value.getZone())) {
-                zonedList2.add(new ZonedLedCoordinate(2, LocalizedEnum.fromBaseStr(Enums.PossibleZones.class, value.getZone()), colorArray[i.getAndIncrement()]));
-            }
-        });
-        if (MainSingleton.getInstance().config.getMultiMonitor() == 3) {
-            config3.getLedMatrix().get(Enums.AspectRatio.FULLSCREEN.getBaseI18n()).forEach((_, value) -> {
-                if (CommonUtility.isCommonZone(value.getZone())) {
-                    zonedList3.add(new ZonedLedCoordinate(3, LocalizedEnum.fromBaseStr(Enums.PossibleZones.class, value.getZone()), colorArray[i.getAndIncrement()]));
-                }
-            });
-            zonedList.addAll(zonedList3);
-        }
-        zonedList.addAll(zonedList2);
-        zonedList.addAll(zonedList1);
-        orderZonedList(zonedList, config2, orderedList);
-        if (orderedList.size() != colorArray.length) {
-            log.debug("Custom ordering produced {} colors for {} LEDs; keeping the original order", orderedList.size(), colorArray.length);
-            return;
-        }
-        orderedList.toArray(colorArray);
+        var ordered = orderFrame(new MainSingleton.LedFrame(colorArray, null));
+        System.arraycopy(ordered.colors(), 0, colorArray, 0, colorArray.length);
     }
 
     /**

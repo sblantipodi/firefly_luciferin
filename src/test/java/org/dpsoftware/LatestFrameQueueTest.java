@@ -32,8 +32,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(10)
 class LatestFrameQueueTest {
+    /**
+     * Checks that keepalives use the newest published frame and cannot displace pending output.
+     *
+     * @throws InterruptedException if interrupted while polling the queue
+     */
     @Test
-    void slowConsumerReceivesNewestFrameAndKeepaliveCannotReplaceIt() throws Exception {
+    void slowConsumerReceivesNewestFrameAndKeepaliveCannotReplaceIt() throws InterruptedException {
         MainSingleton main = new MainSingleton();
         main.sharedQueue = new LinkedBlockingQueue<>(1);
         Color[] old = {Color.RED};
@@ -41,14 +46,25 @@ class LatestFrameQueueTest {
         main.offerLatestFrame(old);
         main.offerLatestFrame(new Color[]{Color.GREEN});
         main.offerLatestFrame(newest);
-        assertFalse(main.offerKeepaliveFrame(old));
-        assertSame(newest, main.sharedQueue.poll(1, TimeUnit.SECONDS));
+        assertFalse(main.offerKeepaliveFrame());
+        assertSame(newest, main.sharedQueue.poll(1, TimeUnit.SECONDS).colors());
         assertTrue(main.sharedQueue.isEmpty());
-        assertTrue(main.offerKeepaliveFrame(old));
+        assertTrue(main.offerKeepaliveFrame());
+        assertSame(newest, main.sharedQueue.remove().colors());
+        main.offerLatestFrame(old);
+        main.sharedQueue.remove();
+        assertTrue(main.offerKeepaliveFrame());
         main.offerLatestFrame(newest);
-        assertSame(newest, main.sharedQueue.poll());
+        assertSame(newest, main.sharedQueue.remove().colors());
+        main.clearFrames();
+        assertFalse(main.offerKeepaliveFrame());
     }
 
+    /**
+     * Verifies that concurrent publishers keep at most one frame and the last publication wins.
+     *
+     * @throws Exception if a producer fails or the consumer is interrupted
+     */
     @Test
     void concurrentProducersStayBoundedAndFinalPublicationWins() throws Exception {
         MainSingleton main = new MainSingleton();
@@ -71,6 +87,6 @@ class LatestFrameQueueTest {
         Color[] newest = {Color.BLUE};
         main.offerLatestFrame(newest);
         assertEquals(1, main.sharedQueue.size());
-        assertSame(newest, main.sharedQueue.take());
+        assertSame(newest, main.sharedQueue.take().colors());
     }
 }

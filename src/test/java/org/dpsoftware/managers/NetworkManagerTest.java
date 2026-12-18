@@ -23,10 +23,14 @@ package org.dpsoftware.managers;
 
 import javafx.application.Platform;
 import org.dpsoftware.FireflyLuciferin;
+import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
+import org.dpsoftware.config.Enums;
+import org.dpsoftware.grabber.ColorFloat;
 import org.dpsoftware.gui.GuiManager;
+import org.dpsoftware.gui.elements.Satellite;
 import org.dpsoftware.utilities.CommonUtility;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
@@ -37,7 +41,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
+import java.awt.*;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -48,9 +55,60 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /**
- * Unit tests for MQTT connection state and IPv4 validation.
+ * Unit tests for satellite output, MQTT connection state and IPv4 validation.
  */
 class NetworkManagerTest {
+
+    /**
+     * Checks fractional source boundaries, a final non-black sample, direction and
+     * the full-zone average before applying the destination LED's rounding offset.
+     */
+    @Test
+    void resamplesFractionalZonesBeforeRoundingInStripOrder() {
+        ColorFloat[] source = {new ColorFloat(0.25f, 0, 0), new ColorFloat(0, 1.5f, 0), new ColorFloat(0, 0, 3.75f)};
+        Satellite satellite = new Satellite(Enums.PossibleZones.ENTIRE_SCREEN.getBaseI18n(),
+                Enums.Direction.NORMAL.getBaseI18n(), "2", "", "", Enums.Algo.AVG_COLOR.getBaseI18n());
+        ColorFloat left = new ColorFloat(0.25f * 2 / 3, 0.5f, 0);
+        ColorFloat right = new ColorFloat(0, 0.5f, 2.5f);
+        assertArrayEquals(new Color[]{right.toDitheredColor(0), left.toDitheredColor(1)},
+                NetworkManager.ditherSatellite(source, satellite));
+        satellite.setAlgo(Enums.Algo.AVG_ALL_COLOR.getBaseI18n());
+        ColorFloat average = new ColorFloat(0.25f / 3, 0.5f, 1.25f);
+        assertArrayEquals(new Color[]{average.toDitheredColor(0), average.toDitheredColor(1)},
+                NetworkManager.ditherSatellite(source, satellite));
+    }
+
+    /**
+     * An odd split must retain the final LED and continue the rounding sequence
+     * across both halves without editing the saved satellite configuration.
+     */
+    @Test
+    void ditheredSplitUsesOneSequenceAndKeepsOddLed() {
+        MainSingleton main = new MainSingleton();
+        main.config = new Configuration();
+        main.config.setSplitBottomMargin("15%");
+        main.config.setDefaultLedMatrix("test");
+        LinkedHashMap<Integer, LEDCoordinate> matrix = new LinkedHashMap<>();
+        for (var zone : new Enums.PossibleZones[]{Enums.PossibleZones.BOTTOM_RIGHT, Enums.PossibleZones.TOP,
+                Enums.PossibleZones.BOTTOM_LEFT}) {
+            LEDCoordinate led = new LEDCoordinate();
+            led.setZone(zone.getBaseI18n());
+            matrix.put(matrix.size() + 1, led);
+        }
+        main.config.setLedMatrix(Map.of("test", matrix));
+        Satellite satellite = new Satellite(Enums.PossibleZones.BOTTOM.getBaseI18n(),
+                Enums.Direction.INVERSE.getBaseI18n(), "5", "", "", Enums.Algo.AVG_COLOR.getBaseI18n());
+        ColorFloat left = new ColorFloat(1.5f, 0, 0);
+        ColorFloat right = new ColorFloat(0, 0, 1.5f);
+        try (var singleton = mockStatic(MainSingleton.class)) {
+            singleton.when(MainSingleton::getInstance).thenReturn(main);
+            Color[] actual = NetworkManager.ditherSatellite(new ColorFloat[]{right, ColorFloat.BLACK, left}, satellite);
+            assertArrayEquals(new Color[]{left.toDitheredColor(0), left.toDitheredColor(1), right.toDitheredColor(2),
+                    right.toDitheredColor(3), right.toDitheredColor(4)}, actual);
+            assertEquals("5", satellite.getLedNum());
+            assertEquals(Enums.PossibleZones.BOTTOM.getBaseI18n(), satellite.getZone());
+        }
+    }
 
     /**
      * Verifies that MQTT echoes preserve the normal brightness when night mode is disabled at 0%.

@@ -499,6 +499,41 @@ class ImageProcessorColorTest {
         assertEquals(125f, avg.b(), 1.0f);
     }
 
+    /**
+     * Checks every cached offset against the original golden-ratio rounding sequence,
+     * including fractional channels close to black and the upper channel limit.
+     */
+    @Test
+    void cachedOffsetsPreserveTheOriginalDitheringSequence() {
+        ColorFloat color = new ColorFloat(0.57705307f, 0.30644357f, 254.12559f);
+        for (int i = 0; i < 65535; i++) {
+            float offset = (float) ((i + 1) * 0.618033988749895 % 1.0) - 0.5f;
+            Color expected = new ColorFloat(color.r() + offset, color.g() + offset, color.b() + offset).toColor();
+            assertEquals(expected, color.toDitheredColor(i));
+        }
+    }
+
+    /**
+     * Checks neutral output, repeated rounding, black and white endpoints, and the
+     * average light level of dark gray across a hundred physical LEDs.
+     */
+    @Test
+    void ditheringKeepsGrayNeutralAndStableAcrossFrames() {
+        ColorFloat gray = new ColorFloat(0.43f, 0.43f, 0.43f);
+        ColorFloat white = new ColorFloat(255, 255, 255);
+        int total = 0;
+        for (int i = 0; i < 100; i++) {
+            assertEquals(Color.BLACK, ColorFloat.BLACK.toDitheredColor(i));
+            assertEquals(Color.WHITE, white.toDitheredColor(i));
+            Color actual = gray.toDitheredColor(i);
+            assertEquals(actual.getRed(), actual.getGreen());
+            assertEquals(actual.getGreen(), actual.getBlue());
+            assertEquals(actual, gray.toDitheredColor(i));
+            total += actual.getRed();
+        }
+        assertEquals(0.43, total / 100.0, 0.01);
+    }
+
     // --- gammaCorrection ---
 
     @Test

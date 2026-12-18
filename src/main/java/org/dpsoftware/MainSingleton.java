@@ -30,6 +30,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
+import org.dpsoftware.grabber.ColorFloat;
 import org.dpsoftware.gui.GuiManager;
 
 import java.awt.*;
@@ -74,8 +75,10 @@ public class MainSingleton {
     @Getter(AccessLevel.NONE)
     private final Object frameQueueLock = new Object();
     // One pending frame; producers replace obsolete output via offerLatestFrame.
-    public BlockingQueue<Color[]> sharedQueue;
-    public Color[] lastLedColor;
+    public BlockingQueue<LedFrame> sharedQueue;
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private LedFrame latestFrame;
     // Number of LEDs on the strip
     public int ledNumber;
     public int ledNumHighLowCount;
@@ -119,27 +122,58 @@ public class MainSingleton {
     public boolean headlessMode = false;
 
     /**
-     * Publish fresh LED output without waiting for the device. Serialize producers
-     * so replacing a full queue cannot discard a newer producer's publication.
+     * Publishes an already quantized frame, including audio effects.
+     *
+     * @param colors primary strip colors transferred to the queue
      */
     public void offerLatestFrame(Color[] colors) {
+        offerLatestFrame(colors, null);
+    }
+
+    /**
+     * Publishes a frame without waiting for the consumer. Replacing pending output
+     * and selecting the Wayland replay source are one operation across producers.
+     *
+     * @param colors          primary strip colors transferred to the queue
+     * @param satelliteSource matching floating-point samples, or null for 8-bit output only
+     */
+    public void offerLatestFrame(Color[] colors, ColorFloat[] satelliteSource) {
         synchronized (frameQueueLock) {
-            BlockingQueue<Color[]> queue = sharedQueue;
-            while (!queue.offer(colors)) {
-                queue.poll();
+            latestFrame = new LedFrame(colors, satelliteSource);
+            while (!sharedQueue.offer(latestFrame)) {
+                sharedQueue.poll();
             }
         }
     }
 
     /**
-     * A keepalive is a replay, not a fresh capture: never replace pending output.
+     * Replays the latest capture on Wayland only when no newer output is pending.
      *
-     * @return true if queued; false if pending output already fills the queue
+     * @return true if the replay was queued
      */
-    public boolean offerKeepaliveFrame(Color[] colors) {
+    public boolean offerKeepaliveFrame() {
         synchronized (frameQueueLock) {
-            return sharedQueue.offer(colors);
+            return latestFrame != null && sharedQueue.offer(latestFrame);
         }
+    }
+
+    /**
+     * Discards pending output and the replay source when the capture layout changes.
+     */
+    public void clearFrames() {
+        synchronized (frameQueueLock) {
+            latestFrame = null;
+            if (sharedQueue != null) sharedQueue.clear();
+        }
+    }
+
+    /**
+     * Both arrays belong to the same capture, even when the queue drops older frames.
+     *
+     * @param colors primary strip colors before reordering and output corrections
+     * @param satelliteSource original samples for independent dithering, or null for 8-bit output only
+     */
+    public record LedFrame(Color[] colors, ColorFloat[] satelliteSource) {
     }
 
 }

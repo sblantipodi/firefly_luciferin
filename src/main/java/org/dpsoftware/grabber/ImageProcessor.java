@@ -911,6 +911,53 @@ public class ImageProcessor {
     }
 
     /**
+     * Maps a capture zone to a satellite segment without rounding the RGB channels.
+     * Each output covers an equal span of the source. Fractional boundaries split
+     * the contribution of a source LED between its neighbors. Missing zones stay black.
+     *
+     * @param source  colors in capture order
+     * @param zone    stored name of the selected zone
+     * @param target  satellite samples in logical order
+     * @param offset  first destination index
+     * @param count   number of destination LEDs in this segment
+     * @param uniform whether the entire segment shares the zone average
+     */
+    public static void resampleZone(ColorFloat[] source, String zone, ColorFloat[] target, int offset, int count, boolean uniform) {
+        if (count == 0) return;
+        var range = LEDCoordinate.satelliteRange(zone, source.length);
+        int first = range.start() - 1;
+        int length = range.end() - first;
+        if (first < 0 || length <= 0 || range.end() > source.length) {
+            Arrays.fill(target, offset, offset + count, ColorFloat.BLACK);
+            return;
+        }
+        if (!uniform && length == count) {
+            System.arraycopy(source, first, target, offset, count);
+            return;
+        }
+        // Integer boundaries avoid drift. One source LED spans 'bins' units,
+        // and each output bin spans 'length' units, including the final bin.
+        int bins = uniform ? 1 : count;
+        for (int i = 0; i < bins; i++) {
+            long start = (long) i * length;
+            long end = start + length;
+            double red = 0, green = 0, blue = 0;
+            for (long position = start; position < end; ) {
+                int index = (int) (position / bins);
+                long next = Math.min(end, (long) (index + 1) * bins);
+                double weight = next - position;
+                ColorFloat color = source[first + index];
+                red += color.r() * weight;
+                green += color.g() * weight;
+                blue += color.b() * weight;
+                position = next;
+            }
+            target[offset + i] = new ColorFloat((float) (red / length), (float) (green / length), (float) (blue / length));
+        }
+        if (uniform) Arrays.fill(target, offset, offset + count, target[offset]);
+    }
+
+    /**
      * Add N colors for every Zone
      *
      * @param leds       array of colors to send

@@ -30,10 +30,7 @@ import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.audio.*;
 import org.dpsoftware.config.*;
-import org.dpsoftware.grabber.DbusScreenCast;
-import org.dpsoftware.grabber.GStreamerGrabber;
-import org.dpsoftware.grabber.GrabberSingleton;
-import org.dpsoftware.grabber.ImageProcessor;
+import org.dpsoftware.grabber.*;
 import org.dpsoftware.gui.GuiManager;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.LabelKey;
@@ -343,35 +340,29 @@ public class PipelineManager {
     }
 
     /**
-     * Message offered to the queue is sent to the LED strip, if multi screen single instance, is sent via TCP Socket to the main instance
-     * EMA and white balance run on full-precision values, converting to 8-bit only before serialization or offering to the queue.
+     * Applies EMA and color temperature before publishing the primary strip and any
+     * full precision satellite samples. Shared strips are assembled by the main instance.
      *
      * @param ledsFloat color floats [0..255] to be sent to the LED strip
      */
-    public static void offerToTheQueue(org.dpsoftware.grabber.ColorFloat[] ledsFloat) {
+    public static void offerToTheQueue(ColorFloat[] ledsFloat) {
         ImageProcessor.exponentialMovingAverage(ledsFloat);
         ImageProcessor.adjustStripWhiteBalance(ledsFloat);
-        boolean dithering = MainSingleton.getInstance().config.isDithering();
-        // Convert to 8-bit only here, final quantization point
-        Color[] leds = new Color[ledsFloat.length];
-        for (int i = 0; i < ledsFloat.length; i++) {
-            leds[i] = dithering ? ledsFloat[i].toDitheredColor(i) : ledsFloat[i].toColor();
-        }
+        MainSingleton main = MainSingleton.getInstance();
+        Configuration config = main.config;
         if (CommonUtility.isSingleDeviceMultiScreen()) {
-            if (NetworkSingleton.getInstance().msgClient == null) {
-                NetworkSingleton.getInstance().msgClient = new MessageClient();
-            }
-            if (!NetworkSingleton.getInstance().msgClient.startConnection(Constants.MSG_SERVER_HOST, Constants.MSG_SERVER_PORT)) {
+            MessageClient client = NetworkSingleton.getInstance().msgClient;
+            if (!client.startConnection(Constants.MSG_SERVER_HOST, Constants.MSG_SERVER_PORT)) {
                 return;
             }
-            StringBuilder sb = new StringBuilder();
-            sb.append(MainSingleton.getInstance().whoAmI).append(",");
-            for (Color color : leds) {
-                sb.append(color.getRGB()).append(",");
-            }
-            NetworkSingleton.getInstance().msgClient.sendMessage(sb.toString());
+            client.sendMessage(MessageClient.encodeFrame(main.whoAmI, ledsFloat, config));
         } else {
-            MainSingleton.getInstance().offerLatestFrame(leds);
+            Color[] leds = new Color[ledsFloat.length];
+            boolean dithering = config.isDithering();
+            for (int i = 0; i < ledsFloat.length; i++) {
+                leds[i] = dithering ? ledsFloat[i].toDitheredColor(i) : ledsFloat[i].toColor();
+            }
+            main.offerLatestFrame(leds, config.needsSatelliteSamples() ? ledsFloat.clone() : null);
         }
     }
 
@@ -433,7 +424,7 @@ public class PipelineManager {
     }
 
     /**
-     * Refresh LED-related runtime caches before the capture pipeline starts again.
+     * Refreshes the capture layout and clears pending frames, Wayland replays and smoothing history.
      */
     public static void refreshCaptureLedState() {
         Configuration config = MainSingleton.getInstance().config;
@@ -447,9 +438,7 @@ public class PipelineManager {
         LinkedHashMap<Integer, LEDCoordinate> ledMatrix = config.getLedMatrixInUse(config.getDefaultLedMatrix());
         GrabberSingleton.getInstance().ledMatrix = ledMatrix;
         GStreamerGrabber.ledMatrix = ledMatrix;
-        if (MainSingleton.getInstance().sharedQueue != null) {
-            MainSingleton.getInstance().sharedQueue.clear();
-        }
+        MainSingleton.getInstance().clearFrames();
         ImageProcessor.resetPreviousColors();
     }
 

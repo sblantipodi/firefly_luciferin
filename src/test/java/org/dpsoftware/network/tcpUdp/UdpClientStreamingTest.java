@@ -25,22 +25,31 @@ import org.dpsoftware.FireflyLuciferin;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.audio.AudioSingleton;
 import org.dpsoftware.config.Configuration;
+import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.Enums;
+import org.dpsoftware.grabber.ColorFloat;
+import org.dpsoftware.grabber.ImageProcessor;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.elements.GlowWormDevice;
+import org.dpsoftware.gui.elements.Satellite;
 import org.dpsoftware.managers.ManagerSingleton;
 import org.dpsoftware.managers.NetworkManager;
+import org.dpsoftware.managers.PipelineManager;
 import org.dpsoftware.utilities.CommonUtility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.MockedStatic;
 
 import java.awt.*;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -137,22 +146,147 @@ class UdpClientStreamingTest {
         Color[] leds = new Color[main.ledNumber];
         Arrays.fill(leds, Color.GREEN);
         FireflyLuciferin app = mock(FireflyLuciferin.class);
-        var send = FireflyLuciferin.class.getDeclaredMethod("sendColors", Color[].class);
+        var send = FireflyLuciferin.class.getDeclaredMethod("sendColors", MainSingleton.LedFrame.class);
         send.setAccessible(true);
         AudioSingleton audio = new AudioSingleton();
         try (var audioState = mockStatic(AudioSingleton.class);
              var network = mockStatic(NetworkManager.class)) {
             audioState.when(AudioSingleton::getInstance).thenReturn(audio);
-            network.when(() -> NetworkManager.streamUdp(leds, 80)).thenReturn(true);
-            send.invoke(app, (Object) leds);
-            network.verify(() -> NetworkManager.streamUdp(leds, 80));
+            network.when(() -> NetworkManager.streamUdp(leds, 80, null)).thenReturn(true);
+            send.invoke(app, new MainSingleton.LedFrame(leds, null));
+            network.verify(() -> NetworkManager.streamUdp(leds, 80, null));
             assertEquals(1f, main.FPS_CONSUMER_COUNTER);
             audio.AUDIO_BRIGHTNESS = 127;
-            network.when(() -> NetworkManager.streamUdp(leds, 127)).thenReturn(false);
-            send.invoke(app, (Object) leds);
-            network.verify(() -> NetworkManager.streamUdp(leds, 127));
+            network.when(() -> NetworkManager.streamUdp(leds, 127, null)).thenReturn(false);
+            send.invoke(app, new MainSingleton.LedFrame(leds, null));
+            network.verify(() -> NetworkManager.streamUdp(leds, 127, null));
             network.verifyNoMoreInteractions();
             assertEquals(1f, main.FPS_CONSUMER_COUNTER);
+        }
+    }
+
+    /**
+     * Checks that ordinary rounding is still the default with satellites present
+     * and that the capture queue only retains float samples for dithered UDP satellites.
+     */
+    @Test
+    void retainsSatelliteSamplesOnlyForDitheredUdpOutput() {
+        MainSingleton main = MainSingleton.getInstance();
+        main.sharedQueue = new LinkedBlockingQueue<>(1);
+        Configuration config = main.config;
+        config.setFullFirmware(true);
+        config.setSmoothingType(Enums.Smoothing.DISABLED.getBaseI18n());
+        config.getSatellites().put("test", new Satellite());
+        ColorFloat dark = new ColorFloat(0.4f, 0.4f, 0.4f);
+        assertFalse(config.isDithering());
+        PipelineManager.offerToTheQueue(new ColorFloat[]{dark});
+        var plain = main.sharedQueue.remove();
+        assertArrayEquals(new Color[]{Color.BLACK}, plain.colors());
+        assertNull(plain.satelliteSource());
+
+        config.setDithering(true);
+        config.setWirelessStream(false);
+        PipelineManager.offerToTheQueue(new ColorFloat[]{dark});
+        var usb = main.sharedQueue.remove();
+        assertArrayEquals(new Color[]{new Color(1, 1, 1)}, usb.colors());
+        assertNull(usb.satelliteSource());
+
+        config.setWirelessStream(true);
+        config.setStreamType(Enums.StreamType.MQTT.getStreamType());
+        PipelineManager.offerToTheQueue(new ColorFloat[]{dark});
+        assertNull(main.sharedQueue.remove().satelliteSource());
+
+        config.setStreamType(Enums.StreamType.UDP.getStreamType());
+        config.getSatellites().clear();
+        PipelineManager.offerToTheQueue(new ColorFloat[]{dark});
+        assertNull(main.sharedQueue.remove().satelliteSource());
+    }
+
+    /**
+     * Replays the same capture twice through the real UDP encoder. The primary strip
+     * has an offset and the two satellites each start their own dithering sequence.
+     *
+     * @param orientation primary strip direction
+     * @throws Exception if the simulated socket or output method cannot be invoked
+     */
+    @ParameterizedTest
+    @EnumSource(Enums.Orientation.class)
+    void replaysStableFramesAndDithersEachSatelliteIndependently(Enums.Orientation orientation) throws Exception {
+        MainSingleton main = MainSingleton.getInstance();
+        main.sharedQueue = new LinkedBlockingQueue<>(1);
+        main.ledNumber = 300;
+        Configuration config = main.config;
+        config.setFullFirmware(true);
+        config.setOutputDevice(Constants.SERIAL_PORT_AUTO);
+        config.setPowerSaving(Enums.PowerSaving.DISABLED.getBaseI18n());
+        config.setSmoothingType(Enums.Smoothing.DISABLED.getBaseI18n());
+        config.setOrientation(orientation.getBaseI18n());
+        config.setLedStartOffset(7);
+        config.setBrightness(255);
+        config.setDithering(true);
+        config.setEnableAutomaticGamma(false);
+        for (int count : new int[]{100, 403}) {
+            String ip = count == 100 ? "127.0.0.2" : "127.0.0.3";
+            config.getSatellites().put(ip, new Satellite(Enums.PossibleZones.ENTIRE_SCREEN.getBaseI18n(),
+                    Enums.Direction.NORMAL.getBaseI18n(), Integer.toString(count), ip, ip, Enums.Algo.AVG_COLOR.getBaseI18n()));
+        }
+        var gui = new GuiSingleton();
+        var device = mock(GlowWormDevice.class);
+        when(device.getDeviceIP()).thenReturn("127.0.0.1");
+        gui.deviceTableData.add(device);
+        var manager = new ManagerSingleton();
+        var app = mock(FireflyLuciferin.class);
+        var send = FireflyLuciferin.class.getDeclaredMethod("sendColors", MainSingleton.LedFrame.class);
+        send.setAccessible(true);
+        var payloads = new ArrayList<byte[]>();
+        try (var guiState = mockStatic(GuiSingleton.class);
+             var managers = mockStatic(ManagerSingleton.class);
+             var sockets = mockConstruction(DatagramSocket.class, (socket, context) ->
+                     doAnswer(call -> {
+                         DatagramPacket packet = call.getArgument(0);
+                         payloads.add(Arrays.copyOfRange(packet.getData(), 10, packet.getLength()));
+                         return null;
+                     }).when(socket).send(any()))) {
+            guiState.when(GuiSingleton::getInstance).thenReturn(gui);
+            managers.when(ManagerSingleton::getInstance).thenReturn(manager);
+            ColorFloat dark = ImageProcessor.gammaCorrection(new ColorFloat(16, 12, 8), 2.2);
+            ColorFloat[] source = new ColorFloat[main.ledNumber];
+            Arrays.fill(source, dark);
+            PipelineManager.offerToTheQueue(source);
+            Arrays.fill(source, ColorFloat.BLACK);
+            var frame = main.sharedQueue.remove();
+            Color[] original = frame.colors().clone();
+            send.invoke(app, frame);
+            for (int repeat = 0; repeat < 2; repeat++) {
+                assertTrue(main.offerKeepaliveFrame());
+                send.invoke(app, main.sharedQueue.remove());
+            }
+            assertArrayEquals(original, frame.colors());
+            assertEquals(9, payloads.size());
+            assertEquals(3, sockets.constructed().size());
+            for (int i = 0; i < 3; i++) {
+                assertArrayEquals(payloads.get(i), payloads.get(i + 3));
+                assertArrayEquals(payloads.get(i), payloads.get(i + 6));
+            }
+            assertEquals(300 * 3, payloads.get(0).length);
+            assertEquals(100 * 3, payloads.get(1).length);
+            assertEquals(403 * 3, payloads.get(2).length);
+            for (byte[] bytes : payloads.subList(1, 3)) {
+                int red = 0, green = 0, blue = 0;
+                for (int i = 0; i < bytes.length / 3; i++) {
+                    Color expected = dark.toDitheredColor(i);
+                    assertEquals(expected.getRed(), bytes[i * 3]);
+                    assertEquals(expected.getGreen(), bytes[i * 3 + 1]);
+                    assertEquals(expected.getBlue(), bytes[i * 3 + 2]);
+                    red += bytes[i * 3];
+                    green += bytes[i * 3 + 1];
+                    blue += bytes[i * 3 + 2];
+                }
+                double count = bytes.length / 3.0;
+                assertEquals(dark.r(), red / count, 0.01);
+                assertEquals(dark.g(), green / count, 0.01);
+                assertEquals(dark.b(), blue / count, 0.01);
+            }
         }
     }
 

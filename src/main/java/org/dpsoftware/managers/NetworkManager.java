@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import javafx.application.Platform;
 import lombok.extern.slf4j.Slf4j;
+import org.dpsoftware.FireflyLuciferin;
 import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
@@ -33,6 +34,7 @@ import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.Enums;
 import org.dpsoftware.config.LocalizedEnum;
+import org.dpsoftware.grabber.ColorFloat;
 import org.dpsoftware.grabber.ImageProcessor;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.LabelKey;
@@ -250,6 +252,20 @@ public class NetworkManager implements MqttCallback {
      * @throws IllegalArgumentException if a frame exceeds the GlowStream wire limits
      */
     public static boolean streamUdp(Color[] leds, int brightness) {
+        return streamUdp(leds, brightness, null);
+    }
+
+    /**
+     * Sends the primary output and resamples each dithered satellite from the same
+     * full-precision capture before applying that strip's output corrections.
+     *
+     * @param leds            corrected primary colors in physical order
+     * @param brightness      brightness shared by the primary strip and its satellites
+     * @param satelliteSource floating-point colors in capture order, or null for 8-bit sources
+     * @return true if the complete primary frame was sent
+     * @throws IllegalArgumentException if a frame exceeds the GlowStream wire limits
+     */
+    public static boolean streamUdp(Color[] leds, int brightness, ColorFloat[] satelliteSource) {
         GlowWormDevice device = CommonUtility.getDeviceToUse();
         boolean sent = device != null && sendUdpFrame(device.getDeviceIP(), leds, brightness);
         GuiSingleton gui = GuiSingleton.getInstance();
@@ -258,10 +274,16 @@ public class NetworkManager implements MqttCallback {
         } else if (!gui.rleVisualMapVisible && gui.udpOverlayColors != null) {
             gui.udpOverlayColors = null;
         }
-        Map<String, Satellite> satellites = MainSingleton.getInstance().config.getSatellites();
+        Configuration config = MainSingleton.getInstance().config;
+        Map<String, Satellite> satellites = config.getSatellites();
         if (satellites != null && !satellites.isEmpty()) {
             for (Satellite satellite : satellites.values()) {
-                sendColorToSatellites(leds, satellite, brightness);
+                if (satelliteSource == null) {
+                    sendColorToSatellites(leds, satellite, brightness);
+                } else {
+                    Color[] colors = ditherSatellite(satelliteSource, satellite);
+                    sendUdpFrame(satellite.getDeviceIp(), FireflyLuciferin.correctOutputColors(colors, config, brightness), brightness);
+                }
             }
         }
         return sent;
@@ -291,6 +313,35 @@ public class NetworkManager implements MqttCallback {
             }
         }
         return client.manageStream(leds, brightness);
+    }
+
+    /**
+     * Resamples in capture order and rounds once using each physical satellite LED's
+     * index. A split bottom row uses one continuous sequence across both halves.
+     *
+     * @param source    unquantized samples after smoothing and color temperature correction
+     * @param satellite destination zone, algorithm, orientation and LED count
+     * @return the dithered satellite frame in transmission order
+     */
+    static Color[] ditherSatellite(ColorFloat[] source, Satellite satellite) {
+        int count = Integer.parseInt(satellite.getLedNum());
+        ColorFloat[] samples = new ColorFloat[count];
+        boolean uniform = Enums.Algo.AVG_ALL_COLOR.getBaseI18n().equals(satellite.getAlgo());
+        String zone = satellite.getZone();
+        if (Enums.PossibleZones.BOTTOM.getBaseI18n().equals(zone)
+                && CommonUtility.isSplitBottomRow(MainSingleton.getInstance().config.getSplitBottomMargin())) {
+            int left = count / 2;
+            ImageProcessor.resampleZone(source, Enums.PossibleZones.BOTTOM_LEFT.getBaseI18n(), samples, 0, left, uniform);
+            ImageProcessor.resampleZone(source, Enums.PossibleZones.BOTTOM_RIGHT.getBaseI18n(), samples, left, count - left, uniform);
+        } else {
+            ImageProcessor.resampleZone(source, zone, samples, 0, count, uniform);
+        }
+        boolean reverse = Enums.Direction.NORMAL.getBaseI18n().equalsIgnoreCase(satellite.getOrientation());
+        Color[] colors = new Color[count];
+        for (int i = 0; i < count; i++) {
+            colors[i] = samples[reverse ? count - 1 - i : i].toDitheredColor(i);
+        }
+        return colors;
     }
 
     /**
