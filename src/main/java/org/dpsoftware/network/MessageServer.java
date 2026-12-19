@@ -30,6 +30,7 @@ import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.Enums;
+import org.dpsoftware.grabber.ColorFloat;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.managers.StorageManager;
 import org.dpsoftware.managers.dto.StateStatusDto;
@@ -43,6 +44,8 @@ import java.io.PrintWriter;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -57,6 +60,7 @@ import java.util.concurrent.TimeUnit;
 public class MessageServer {
 
     private Color[] leds;
+    private ColorFloat[] satelliteSource;
     private boolean firstDisplayReceived = false;
     private boolean secondDisplayReceived = false;
     private boolean thirdDisplayReceived = false;
@@ -97,7 +101,8 @@ public class MessageServer {
     }
 
     /**
-     * Init totalNumLed based on all instances
+     * Loads a complete monitor layout before replacing any counts. A changed
+     * boundary invalidates a partial frame even when the total LED count is stable.
      */
     public synchronized void initNumLed() {
         StorageManager sm = new StorageManager();
@@ -106,30 +111,28 @@ public class MessageServer {
         Configuration newMonitorConfig2 = sm.readConfigFile(Constants.CONFIG_FILENAME_2);
         Integer newFirstDisplayLedNum = getFullscreenLedNum(newMonitorConfig1);
         Integer newSecondDisplayLedNum = getFullscreenLedNum(newMonitorConfig2);
-        if (newFirstDisplayLedNum == null || newSecondDisplayLedNum == null) {
+        Configuration newMonitorConfig3 = null;
+        Integer thirdDisplayLedNum = 0;
+        if (MainSingleton.getInstance().config.getMultiMonitor() == 3) {
+            newMonitorConfig3 = sm.readConfigFile(Constants.CONFIG_FILENAME_3);
+            thirdDisplayLedNum = getFullscreenLedNum(newMonitorConfig3);
+        }
+        if (newFirstDisplayLedNum == null || newSecondDisplayLedNum == null || thirdDisplayLedNum == null) {
             log.warn("Unable to refresh LED number, keeping previous monitor configuration");
             return;
         }
-        monitorConfig1 = newMonitorConfig1;
-        monitorConfig2 = newMonitorConfig2;
-        firstDisplayLedNum = newFirstDisplayLedNum;
-        secondDisplayLedNum = newSecondDisplayLedNum;
-        if (MainSingleton.getInstance().config.getMultiMonitor() == 3) {
-            Configuration newMonitorConfig3 = sm.readConfigFile(Constants.CONFIG_FILENAME_3);
-            Integer thirdDisplayLedNum = getFullscreenLedNum(newMonitorConfig3);
-            if (thirdDisplayLedNum == null) {
-                log.warn("Unable to refresh LED number, keeping previous monitor configuration");
-                return;
-            }
-            monitorConfig3 = newMonitorConfig3;
-            NetworkSingleton.getInstance().totalLedNum = firstDisplayLedNum + secondDisplayLedNum + thirdDisplayLedNum;
-        } else {
-            NetworkSingleton.getInstance().totalLedNum = firstDisplayLedNum + secondDisplayLedNum;
-        }
-        if (leds == null || leds.length != NetworkSingleton.getInstance().totalLedNum) {
-            leds = new Color[NetworkSingleton.getInstance().totalLedNum];
+        int total = newFirstDisplayLedNum + newSecondDisplayLedNum + thirdDisplayLedNum;
+        if (leds == null || leds.length != total || firstDisplayLedNum != newFirstDisplayLedNum
+                || secondDisplayLedNum != newSecondDisplayLedNum) {
+            leds = new Color[total];
             resetDisplayReceived();
         }
+        monitorConfig1 = newMonitorConfig1;
+        monitorConfig2 = newMonitorConfig2;
+        monitorConfig3 = newMonitorConfig3;
+        firstDisplayLedNum = newFirstDisplayLedNum;
+        secondDisplayLedNum = newSecondDisplayLedNum;
+        NetworkSingleton.getInstance().totalLedNum = total;
     }
 
     /**
@@ -216,57 +219,100 @@ public class MessageServer {
     }
 
     /**
-     * Collect data received from the client and send it to the strip
+     * Merges one monitor's samples under the same lock as layout changes. Publishes
+     * a snapshot only when every monitor has supplied a complete frame.
      *
-     * @param inputLine message received from the client
-     * @param out       response sent to the client
+     * @param inputLine local monitor frame in packed RGB or floating-point format
      */
-    private void collectAndSendData(String inputLine, PrintWriter out) {
+    synchronized void collectAndSendData(String inputLine) {
         try {
             initNumLed();
             String[] ledsString = inputLine.split(",");
             int instanceNumber = Integer.parseInt(ledsString[0]);
-            int receivedLedNum = ledsString.length - 1;
             int expectedLedNum = getExpectedLedNum(instanceNumber);
-            if (expectedLedNum == 0 || receivedLedNum != expectedLedNum) {
-                log.debug("Led number has changed");
+            if (expectedLedNum == 0) {
                 resetDisplayReceived();
-                initNumLed();
-                out.println(inputLine);
                 return;
             }
-            int startIndex;
-            if (instanceNumber == 1) {
-                firstDisplayReceived = true;
-                startIndex = -1;
-            } else if (instanceNumber == 2) {
-                secondDisplayReceived = true;
-                startIndex = firstDisplayLedNum - 1;
-            } else if (instanceNumber == 3) {
-                thirdDisplayReceived = true;
-                startIndex = (firstDisplayLedNum + secondDisplayLedNum) - 1;
+            updateSatelliteBuffer();
+            int startIndex = switch (instanceNumber) {
+                case 1 -> 0;
+                case 2 -> firstDisplayLedNum;
+                default -> firstDisplayLedNum + secondDisplayLedNum;
+            };
+            String payload = ledsString.length == 2 ? ledsString[1] : "";
+            if (payload.startsWith(MessageClient.FLOAT_RGB_DITHER) || payload.startsWith(MessageClient.FLOAT_RGB_ROUND)) {
+                readFloatColors(payload, startIndex, expectedLedNum);
             } else {
-                out.println(inputLine);
-                return;
+                readPackedColors(ledsString, startIndex, expectedLedNum);
             }
-            for (int i = 1; i <= ledsString.length - 1; i++) {
-                leds[startIndex + i] = new Color(Integer.parseInt(ledsString[i]));
+            switch (instanceNumber) {
+                case 1 -> firstDisplayReceived = true;
+                case 2 -> secondDisplayReceived = true;
+                case 3 -> thirdDisplayReceived = true;
             }
-            if (MainSingleton.getInstance().config.getMultiMonitor() == 2 && firstDisplayReceived && secondDisplayReceived) {
-                firstDisplayReceived = false;
-                secondDisplayReceived = false;
-                offerCompleteFrame();
-            } else if (MainSingleton.getInstance().config.getMultiMonitor() == 3 && firstDisplayReceived && secondDisplayReceived && thirdDisplayReceived) {
-                firstDisplayReceived = false;
-                secondDisplayReceived = false;
-                thirdDisplayReceived = false;
+            if (firstDisplayReceived && secondDisplayReceived
+                    && (MainSingleton.getInstance().config.getMultiMonitor() == 2 || thirdDisplayReceived)) {
+                resetDisplayReceived();
                 offerCompleteFrame();
             }
-            out.println(inputLine);
-        } catch (ArrayIndexOutOfBoundsException e) {
-            log.debug("Led number has changed");
-            initNumLed();
-            out.println(inputLine);
+        } catch (IllegalArgumentException | ArrayIndexOutOfBoundsException e) {
+            resetDisplayReceived();
+            log.debug("Discarding invalid monitor frame", e);
+        }
+    }
+
+    /**
+     * Restarts assembly when satellite sampling is enabled, disabled or resized.
+     * Zero samples means the primary strip only needs packed RGB.
+     */
+    private void updateSatelliteBuffer() {
+        int requiredSamples = MainSingleton.getInstance().config.needsSatelliteSamples() ? leds.length : 0;
+        int currentSamples = satelliteSource == null ? 0 : satelliteSource.length;
+        if (currentSamples == requiredSamples) return;
+        satelliteSource = requiredSamples == 0 ? null : new ColorFloat[requiredSamples];
+        resetDisplayReceived();
+    }
+
+    /**
+     * Keeps the original samples for satellites and rounds the primary strip in
+     * the sending monitor's local LED order.
+     *
+     * @param payload prefixed Base64 RGB triples
+     * @param start   first LED of this monitor in the combined frame
+     * @param count   expected number of monitor LEDs
+     * @throws IllegalArgumentException if the payload is malformed or the layout changed
+     */
+    private void readFloatColors(String payload, int start, int count) {
+        boolean dither = payload.startsWith(MessageClient.FLOAT_RGB_DITHER);
+        String prefix = dither ? MessageClient.FLOAT_RGB_DITHER : MessageClient.FLOAT_RGB_ROUND;
+        ByteBuffer rgb = ByteBuffer.wrap(Base64.getDecoder().decode(payload.substring(prefix.length())));
+        if (rgb.remaining() != count * 3 * Float.BYTES) {
+            throw new IllegalArgumentException("Unexpected monitor sample count");
+        }
+        for (int i = 0; i < count; i++) {
+            ColorFloat sample = new ColorFloat(rgb.getFloat(), rgb.getFloat(), rgb.getFloat());
+            leds[start + i] = dither ? sample.toDitheredColor(i) : sample.toColor();
+            if (satelliteSource != null) satelliteSource[start + i] = sample;
+        }
+    }
+
+    /**
+     * Reads an existing 8-bit monitor frame, including clients without float support.
+     *
+     * @param fields monitor number followed by packed RGB values
+     * @param start  first LED of this monitor in the combined frame
+     * @param count  expected number of monitor LEDs
+     * @throws IllegalArgumentException if a color is invalid or the layout changed
+     */
+    private void readPackedColors(String[] fields, int start, int count) {
+        if (fields.length - 1 != count) throw new IllegalArgumentException("Unexpected monitor color count");
+        for (int i = 0; i < count; i++) {
+            Color color = new Color(Integer.parseInt(fields[i + 1]));
+            leds[start + i] = color;
+            if (satelliteSource != null) {
+                satelliteSource[start + i] = new ColorFloat(color.getRed(), color.getGreen(), color.getBlue());
+            }
         }
     }
 
@@ -287,7 +333,7 @@ public class MessageServer {
     }
 
     /**
-     * Offer a frame only when all LEDs have been filled with the current matrix size.
+     * Publishes independent snapshots so later monitor updates cannot overwrite queued samples.
      */
     private void offerCompleteFrame() {
         for (Color led : leds) {
@@ -296,7 +342,7 @@ public class MessageServer {
                 return;
             }
         }
-        MainSingleton.getInstance().offerLatestFrame(leds);
+        MainSingleton.getInstance().offerLatestFrame(leds.clone(), satelliteSource == null ? null : satelliteSource.clone());
     }
 
     /**
@@ -309,6 +355,9 @@ public class MessageServer {
             this.clientSocket = socket;
         }
 
+        /**
+         * Processes status, control and frame messages until the client disconnects.
+         */
         public void run() {
             try {
                 PrintWriter out = new PrintWriter(clientSocket.getOutputStream(), true);
@@ -327,7 +376,8 @@ public class MessageServer {
                         NativeExecutor.exit();
                         break;
                     } else { // Collect data from clients and send it to the strip
-                        collectAndSendData(inputLine, out);
+                        collectAndSendData(inputLine);
+                        out.println(Constants.OK);
                     }
                 }
                 in.close();

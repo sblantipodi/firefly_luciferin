@@ -32,6 +32,7 @@ import org.dpsoftware.audio.AudioSingleton;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.Enums;
+import org.dpsoftware.gui.GuiManager;
 import org.dpsoftware.gui.LabelKey;
 import org.dpsoftware.gui.controllers.SettingsController;
 import org.dpsoftware.managers.*;
@@ -66,6 +67,7 @@ public class GrabberManager {
     public GStreamerGrabber vc;
     private boolean linuxPingUnavailable = false;
     private String linuxPipelineParams;
+    private int usbResamplingFactor; // Zero for display capture.
     private PipelineManager.XdgStreamDetails xdgStreamDetails;
     private static final long CAPTURE_PROBE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(10);
     private CaptureMethodSelection captureSelection;
@@ -244,6 +246,12 @@ public class GrabberManager {
      * @param reason watchdog condition that triggered the restart
      */
     void restartCapturePipeline(MainSingleton main, CaptureFailures failures, String reason) {
+        // USB input caps are fixed in the source bin. Updating the appsink alone would upscale the old frames.
+        if (GrabberSingleton.getInstance().pipe != null && usbResamplingFactor != 0
+                && usbResamplingFactor != main.getConfig().getResamplingFactor()) {
+            releaseCapturePipeline();
+            failures.reset();
+        }
         if (GrabberSingleton.getInstance().pipe != null) {
             log.info("Restarting pipeline (reason={})", reason);
             GrabberSingleton.getInstance().pipe.stop();
@@ -402,7 +410,7 @@ public class GrabberManager {
                 log.warn("Capture pipeline unavailable; retrying in three seconds", e);
             }
             try {
-                releaseProbePipeline();
+                releaseCapturePipeline();
             } catch (RuntimeException cleanupFailure) {
                 log.warn("Cannot release failed capture pipeline", cleanupFailure);
             }
@@ -415,23 +423,26 @@ public class GrabberManager {
      * @param main current application state and capture configuration
      */
     private void startPipeline(MainSingleton main) {
+        Configuration config = main.getConfig();
+        Configuration.CaptureMethod method = Configuration.CaptureMethod.valueOf(config.getCaptureMethod());
+        usbResamplingFactor = method.isUsb() ? config.getResamplingFactor() : 0;
         String description;
         if (NativeExecutor.isWindows()) {
-            String friendlyName = main.getConfig().getCaptureDeviceFriendlyName();
-            if (main.getConfig().getCaptureMethod().equals(Configuration.CaptureMethod.DDUPL_DX11.name())) {
-                String monitorNativePeer = String.valueOf(new DisplayManager().getDisplayInfo(main.getConfig().getMonitorNumber()).getNativePeer());
+            if (method == Configuration.CaptureMethod.DDUPL_DX11) {
+                String monitorNativePeer = String.valueOf(new DisplayManager().getDisplayInfo(config.getMonitorNumber()).getNativePeer());
                 description = PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_WINDOWS_HARDWARE_HANDLE_DX11)
                         .replace("{0}", monitorNativePeer);
-            } else if (main.getConfig().getCaptureMethod().equals(Configuration.CaptureMethod.DDUPL_DX12.name())) {
-                String monitorNativePeer = String.valueOf(new DisplayManager().getDisplayInfo(main.getConfig().getMonitorNumber()).getNativePeer());
+            } else if (method == Configuration.CaptureMethod.DDUPL_DX12) {
+                String monitorNativePeer = String.valueOf(new DisplayManager().getDisplayInfo(config.getMonitorNumber()).getNativePeer());
                 description = PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_WINDOWS_HARDWARE_HANDLE_DX12)
                         .replace("{0}", monitorNativePeer);
             } else {
                 description = PipelineManager.setUsbVideoPipelineParams(PipelineManager.getPipeline(Constants.GSTREAMER_PIPELINE_WINDOWS_EXT_SRC))
-                        .replace("{0}", friendlyName);
+                        .replace("{0}", config.getCaptureDeviceFriendlyName());
             }
         } else if (NativeExecutor.isLinux()) {
-            if (linuxPipelineParams == null) {
+            // USB descriptions already contain the selected resolution, framerate and OpenGL scaling.
+            if (linuxPipelineParams == null || method.isUsb()) {
                 linuxPipelineParams = PipelineManager.getLinuxPipelineParams(() -> {
                     if (xdgStreamDetails == null) {
                         xdgStreamDetails = PipelineManager.getXdgStreamDetails();
@@ -439,7 +450,7 @@ public class GrabberManager {
                     return xdgStreamDetails;
                 });
             }
-            String devPath = main.getConfig().hasCaptureDevice() ? main.getConfig().getCaptureDevice().getDevPath() : "";
+            String devPath = config.hasCaptureDevice() ? config.getCaptureDevice().getDevPath() : "";
             int keepAliveTime = Math.max(1, (1000 / GStreamerGrabber.getTargetFramerate()) / 2);
             description = linuxPipelineParams
                     .replace(Constants.PIPEWIRE_KEEPALIVE, String.valueOf(keepAliveTime))
@@ -471,7 +482,7 @@ public class GrabberManager {
      * @param main current application state whose capture method may change
      */
     private void failCaptureProbe(MainSingleton main) {
-        releaseProbePipeline();
+        releaseCapturePipeline();
         captureProbeStarted = 0;
         if (!captureSelection.advance()) {
             finishCaptureSelection(main, true);
@@ -501,16 +512,16 @@ public class GrabberManager {
     }
 
     /**
-     * Stop and dispose the pipeline, bin and video sink of the current probe.
+     * Stop and dispose the pipeline, bin and video sink before replacing a capture source.
      */
-    private void releaseProbePipeline() {
+    private void releaseCapturePipeline() {
         Pipeline pipeline = GrabberSingleton.getInstance().pipe;
         GrabberSingleton.getInstance().pipe = null;
         if (pipeline != null) {
             try {
                 pipeline.stop();
             } catch (RuntimeException e) {
-                log.warn("Cannot stop failed capture probe", e);
+                log.warn("Cannot stop capture pipeline", e);
             } finally {
                 pipeline.dispose();
             }
@@ -522,7 +533,6 @@ public class GrabberManager {
         if (vc != null) {
             vc.stopFrameGeneration();
             vc.videosink.dispose();
-            vc.getElement().dispose();
             vc = null;
         }
         GStreamerGrabber.ledMatrix = null;
@@ -771,10 +781,47 @@ public class GrabberManager {
     }
 
     /**
-     * Small benchmark to check if Glow Worm Luciferin firmware can keep up with Firefly Luciferin PC software
+     * Log the suggested frame rate. When sync checks allow an adjustment, prompt desktop
+     * users or apply the suggestion automatically in headless mode. Restart with the
+     * current profile after saving the adjusted rate.
+     */
+    private static void suggestFramerate() {
+        MainSingleton main = MainSingleton.getInstance();
+        Configuration config = main.config;
+        String suggested = String.valueOf(getSuggestedFramerate());
+        String header = CommonUtility.getWord(LabelKey.FRAMERATE_HEADER);
+        String content = CommonUtility.getWord(LabelKey.FRAMERATE_CONTEXT).replace("{0}", suggested);
+        log.error("{}. {}", header, content);
+        if (!config.isSyncCheck() || (!config.getSmoothingType().equals(Enums.Smoothing.DISABLED.getBaseI18n())
+                && config.getFrameInsertionTarget() != 0)) {
+            return;
+        }
+        if (!main.isHeadlessMode()) {
+            Optional<ButtonType> result = main.guiManager.showAlert(CommonUtility.getWord(LabelKey.FRAMERATE_TITLE),
+                    header, content, Alert.AlertType.CONFIRMATION);
+            if (result.orElse(ButtonType.OK) != ButtonType.OK) {
+                return;
+            }
+        }
+        try {
+            config.setDesiredFramerate(suggested);
+            new StorageManager().writeConfig(config, null);
+            if (main.isHeadlessMode()) {
+                NativeExecutor.restartNativeInstanceWithCurrentProfile();
+            } else {
+                new SettingsController().exit(null);
+            }
+        } catch (IOException e) {
+            log.error("Can't write config file.", e);
+        }
+    }
+
+    /**
+     * Compare the device frame rate with the capture rate. Attempt recovery when the device
+     * stops responding and queue a frame rate suggestion when it consistently falls behind.
      *
-     * @param framerateAlert number of times Firefly was faster than Glow Worm
-     * @param notified       don't alert user more than one time
+     * @param framerateAlert count of consecutive samples outside the allowed margin
+     * @param notified       flag that prevents repeated suggestions for the same benchmark
      */
     public void runBenchmark(AtomicInteger framerateAlert, AtomicBoolean notified) {
         int benchIteration = Constants.NUMBER_OF_BENCHMARK_ITERATION;
@@ -807,27 +854,7 @@ public class GrabberManager {
             }
             if (framerateAlert.get() == benchIteration && !notified.get() && MainSingleton.getInstance().FPS_GW_CONSUMER > 0) {
                 notified.set(true);
-                javafx.application.Platform.runLater(() -> {
-                    int suggestedFramerate = getSuggestedFramerate();
-                    log.error("{}. {}", CommonUtility.getWord(LabelKey.FRAMERATE_HEADER), CommonUtility.getWord(LabelKey.FRAMERATE_CONTEXT)
-                            .replace("{0}", String.valueOf(suggestedFramerate)));
-                    if (MainSingleton.getInstance().config.isSyncCheck() && (MainSingleton.getInstance().config.getSmoothingType().equals(Enums.Smoothing.DISABLED.getBaseI18n()) || MainSingleton.getInstance().config.getFrameInsertionTarget() == 0)) {
-                        Optional<ButtonType> result = MainSingleton.getInstance().guiManager.showAlert(CommonUtility.getWord(LabelKey.FRAMERATE_TITLE), CommonUtility.getWord(LabelKey.FRAMERATE_HEADER),
-                                CommonUtility.getWord(LabelKey.FRAMERATE_CONTEXT).replace("{0}", String.valueOf(suggestedFramerate)), Alert.AlertType.CONFIRMATION);
-                        ButtonType button = result.orElse(ButtonType.OK);
-                        if (button == ButtonType.OK) {
-                            try {
-                                StorageManager sm = new StorageManager();
-                                MainSingleton.getInstance().config.setDesiredFramerate(String.valueOf(suggestedFramerate));
-                                sm.writeConfig(MainSingleton.getInstance().config, null);
-                                SettingsController settingsController = new SettingsController();
-                                settingsController.exit(null);
-                            } catch (IOException ioException) {
-                                log.error("Can't write config file.");
-                            }
-                        }
-                    }
-                });
+                GuiManager.runLater(GrabberManager::suggestFramerate);
             }
         }
     }

@@ -53,7 +53,7 @@ public class GuiSingleton {
     }
 
     public JPopupMenu popupMenu;
-    public float hueTestImageValue = 0.0F;
+    public int testImageSliderValue;
     public Color selectedChannel = Color.BLACK;
     public ObservableList<GlowWormDevice> deviceTableData = FXCollections.observableArrayList();
     public ObservableList<GlowWormDevice> deviceTableDataTemp = FXCollections.observableArrayList();
@@ -65,7 +65,11 @@ public class GuiSingleton {
     public volatile boolean upgrade = false;
     public volatile boolean glowWormUpdateInProgress = false;
     public volatile boolean waitingForSatellites = false;
-    public boolean rleVisualMapVisible;
+    public volatile boolean rleVisualMapVisible;
+    /**
+     * Snapshot of the primary GlowStream strip for the visible diagnostics overlay.
+     */
+    public volatile Color[] udpOverlayColors;
     public Stage colorDialog;
     // Last TestCanvas instance, reused across toggles to avoid repeatedly tearing down and re-creating JavaFX scenes
     // (orphaned NGCanvas in the render graph + Prism texture pool exhaustion).

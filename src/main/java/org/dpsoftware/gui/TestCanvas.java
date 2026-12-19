@@ -57,6 +57,7 @@ import org.dpsoftware.grabber.GStreamerGrabber;
 import org.dpsoftware.grabber.GrabberSingleton;
 import org.dpsoftware.grabber.ImageProcessor;
 import org.dpsoftware.gui.controllers.ColorCorrectionDialogController;
+import org.dpsoftware.gui.controllers.options.ColorCorrectionOptions;
 import org.dpsoftware.gui.elements.DisplayInfo;
 import org.dpsoftware.gui.tc.RleVisualMapHandler;
 import org.dpsoftware.gui.tc.TcInteractionHandler;
@@ -109,40 +110,52 @@ public class TestCanvas {
     private List<Configuration> configHistory;
     private int configHistoryIdx = 1;
     private int dialogY;
-    private boolean rleVisualMapVisible;
     // True once the GStreamer pipeline has produced at least one frame; avoids logging during warm up
     private boolean everCapturedFrame;
 
     /**
-     * Forwarding getters/setters for RLE overlay state (owned by {@link RleVisualMapHandler}).
-     * Kept here so that {@link TcInteractionHandler} and other callers continue to work without changes.
+     * Draws the shared close button on the tooltip or diagnostic canvas.
+     *
+     * @param gc   graphics context of the target canvas
+     * @param x    top-left x position of the button
+     * @param y    top-left y position of the button
+     * @param size button width/height (square)
+     * @return the bounds of the drawn button, useful for hit-testing clicks
      */
-    public Rectangle2D getRleOverlayXBounds() {
-        return rleVisualMapHandler != null ? rleVisualMapHandler.getRleOverlayXBounds() : null;
+    public static Rectangle2D drawCloseButton(GraphicsContext gc, double x, double y, double size) {
+        LinearGradient closeBtnGradient = new LinearGradient(
+                0, y, 0, y + size, false, CycleMethod.NO_CYCLE,
+                new Stop(0, Color.rgb(50, 50, 50)),
+                new Stop(1, Color.rgb(20, 20, 20))
+        );
+        gc.setFill(closeBtnGradient);
+        gc.fillRoundRect(x, y, size, size, 4, 4);
+        gc.setStroke(Color.rgb(255, 255, 255, 0.6));
+        gc.setLineWidth(1);
+        gc.strokeRoundRect(x, y, size, size, 4, 4);
+        // Draw "X"
+        gc.setStroke(Color.rgb(255, 255, 255, 0.9));
+        gc.setLineWidth(2);
+        double margin = size * (4.0 / 18.0);
+        gc.strokeLine(x + margin, y + margin, x + size - margin, y + size - margin);
+        gc.strokeLine(x + margin, y + size - margin, x + size - margin, y + margin);
+        return new Rectangle2D(x, y, size, size);
     }
 
-    public Rectangle2D getRleOverlayPanelBounds() {
-        return rleVisualMapHandler != null ? rleVisualMapHandler.getRleOverlayPanelBounds() : null;
-    }
-
-    public double getRleOverlayYOffset() {
-        return rleVisualMapHandler != null ? rleVisualMapHandler.getRleOverlayYOffset() : 0;
-    }
-
-    public void setRleOverlayYOffset(double offset) {
-        if (rleVisualMapHandler != null) {
-            rleVisualMapHandler.setRleOverlayYOffset(offset);
-        }
-    }
-
+    /**
+     * Reports exclusive diagnostics mode without reading any JavaFX properties from capture threads.
+     *
+     * @return true when diagnostics are displayed in place of the Test Image
+     */
     public boolean isRleOverlayOnlyMode() {
         return rleVisualMapHandler != null && rleVisualMapHandler.isRleOverlayOnlyMode();
     }
 
     /**
-     * Show a canvas containing a test image for the LED Matrix in use
+     * Shows the test image for the active LED matrix and publishes its visibility to capture threads.
+     * Hiding the stage stops only its preview timer. The diagnostic window has its own lifecycle.
      *
-     * @param e event
+     * @param e input event from the settings window
      */
     public void buildAndShowTestImage(InputEvent e) {
         StorageManager sm = new StorageManager();
@@ -186,7 +199,14 @@ public class TestCanvas {
         stageX = settingStage.getX();
         stageY = settingStage.getY();
         stage = new Stage();
-        stage.showingProperty().addListener((_, _, showing) -> captureWindowVisible = showing);
+        stage.showingProperty().addListener((_, _, showing) -> {
+            captureWindowVisible = showing && !stage.isIconified();
+            if (!showing) {
+                stopCaptureBackgroundRefresh();
+                rleVisualMapHandler.setRleOverlayOnlyMode(rleVisualMapHandler.isShowing());
+            }
+        });
+        stage.iconifiedProperty().addListener((_, _, iconified) -> captureWindowVisible = stage.isShowing() && !iconified);
         stage.initOwner(settingStage);
         stage.initStyle(StageStyle.TRANSPARENT);
         stage.initModality(Modality.NONE);
@@ -213,20 +233,6 @@ public class TestCanvas {
         configureStageBoundsForCurrentMode();
         stage.show();
         bringToFront();
-    }
-
-    /**
-     * Keep the test image canvas above regular application windows.
-     * In ShowCapturedImage mode the stage is {@code alwaysOnTop}, so {@code toFront()} is not needed.
-     */
-    public void bringToFront() {
-        if (stage != null) {
-            stage.setIconified(false);
-            stage.setAlwaysOnTop(GuiSingleton.getInstance().isShowLiveCapture());
-            if (!GuiSingleton.getInstance().isShowLiveCapture()) {
-                stage.toFront();
-            }
-        }
     }
 
     /**
@@ -315,15 +321,18 @@ public class TestCanvas {
     }
 
     /**
-     * Draw tiles
+     * Draws the LED layout or a uniform calibration color inside the same tile borders.
+     * Active calibration tiles omit text and editing handles to keep their interiors uniform.
      *
      * @param conf            stored config
      * @param ledMatrix       led matrix
      * @param scaleRatio      aspect ratio of the current monitor
      * @param saturationToUse use full or half saturation, this is influenced by the combo box
      * @param numbersList     list of numbers to draw
+     * @param sample          uniform test color, or null for the LED layout pattern
      */
-    private void drawTiles(Configuration conf, LinkedHashMap<Integer, LEDCoordinate> ledMatrix, int scaleRatio, float saturationToUse, List<Integer> numbersList) {
+    private void drawTiles(Configuration conf, LinkedHashMap<Integer, LEDCoordinate> ledMatrix, int scaleRatio,
+                           float saturationToUse, List<Integer> numbersList, Color sample) {
         Font originalFont = gc.getFont(); // salva il font originale
         ledMatrix.forEach((key, coordinate) -> {
             if (!coordinate.isGroupedLed()) {
@@ -337,9 +346,12 @@ public class TestCanvas {
                 if (key > 3) {
                     while (colorToUse > 3) colorToUse -= 3;
                 }
-                int taleBorder = drawTile(conf, saturationToUse, numbersList, ledNumWithOffset, x, y, width, height, colorToUse, coordinate);
+                int taleBorder = drawTile(conf, saturationToUse, numbersList, ledNumWithOffset, x, y, width, height, colorToUse, coordinate, sample);
                 // draw LED rectangle
                 gc.fillRect(x + taleBorder, y + taleBorder, width - taleBorder, height - taleBorder);
+                if (sample != null && coordinate.isActive()) {
+                    return;
+                }
                 // draw LED num
                 gc.setFill(Color.WHITE);
                 Font currentFont = gc.getFont();
@@ -418,11 +430,24 @@ public class TestCanvas {
         gc.fillText(text, x, y);
     }
 
-    /*
-     * Hide test image canvas
+    /**
+     * Raises the editor, keeping an already visible diagnostic panel above the Test Image.
+     */
+    public void bringToFront() {
+        if (stage != null) {
+            stage.setIconified(false);
+            stage.setAlwaysOnTop(GuiSingleton.getInstance().isShowLiveCapture());
+            if (!GuiSingleton.getInstance().isShowLiveCapture()) {
+                stage.toFront();
+            }
+            rleVisualMapHandler.showAboveTestImage();
+        }
+    }
+
+    /**
+     * Hides the Test Image and returns to settings, leaving an open diagnostic panel running.
      */
     public void hideCanvas() {
-        rleVisualMapHandler.stopOverlayOnlyMode();
         stage.setFullScreen(false);
         stage.hide();
         stage.setX(stageX);
@@ -431,59 +456,13 @@ public class TestCanvas {
     }
 
     /**
-     * Stop the capture background timeline without touching the stage.
-     * Must be called before the canvas is re created so a stale timeline
-     * keeps drawing into an orphaned canvas.
+     * Stops the live preview timer when hiding or refreshing the Test Image.
      */
     public void stopCaptureBackgroundRefresh() {
         if (captureBackgroundTimeline != null) {
             captureBackgroundTimeline.stop();
             captureBackgroundTimeline = null;
         }
-    }
-
-    /**
-     * Stop the capture background timeline and exit overlay only mode without
-     * touching the stage. The new canvas re enters these states in
-     * {@code buildAndShowTestImage}. This prevents the old timeline from
-     * drawing into a stage that is about to be hidden/re-created.
-     */
-    public void stopForRecreate() {
-        stopCaptureBackgroundRefresh();
-        if (rleVisualMapHandler != null) {
-            rleVisualMapHandler.stopOverlayOnlyMode();
-        }
-    }
-
-    /**
-     * Re attach a fresh TestCanvas state onto the existing stage/scene/canvas
-     * instead of creating a new one. This avoids repeatedly tearing down and
-     * re creating JavaFX scenes, which can orphan the NGCanvas in the render
-     * graph and exhaust the Prism texture pool.
-     *
-     * @param interactionHandler  interaction handler to install
-     * @param rleVisualMapHandler RLE visual map handler to install
-     * @param conf                config to redraw the test shapes with
-     */
-    public void refreshExisting(TcInteractionHandler interactionHandler, RleVisualMapHandler rleVisualMapHandler, Configuration conf) {
-        this.interactionHandler = interactionHandler;
-        this.rleVisualMapHandler = rleVisualMapHandler;
-        // Re read the config from disk so configHistory holds the original (saved) state,
-        // not the in memory modified one. This ensures close() discards unsaved changes.
-        StorageManager sm = new StorageManager();
-        this.configHistory = new ArrayList<>();
-        this.configHistory.add(sm.readProfileInUseConfig());
-        // Re register keyboard listeners on the reused canvas (same as buildAndShowTestImage)
-        interactionHandler.manageCanvasKeyPressed(0);
-        // Reset the canvas to a clean black background before redrawing
-        gc.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
-        gc.setFill(Color.BLACK);
-        gc.fillRect(0, 0, canvas.getWidth(), canvas.getHeight());
-        drawTestShapes(conf, 0);
-        configureStageBoundsForCurrentMode();
-        startCaptureBackgroundRefresh();
-        stage.show();
-        bringToFront();
     }
 
     /**
@@ -511,21 +490,23 @@ public class TestCanvas {
     }
 
     /**
-     * Draw tile
+     * Prepares the fill for one tile, marking strip endpoints only in the LED layout.
      *
-     * @param conf             stored config
-     * @param saturationToUse  use full or half saturation, this is influenced by the combo box
-     * @param numbersList      list of numbers to draw
-     * @param ledNumWithOffset led number with offset
-     * @param x                x position
-     * @param y                y position
-     * @param width            width
-     * @param height           height
-     * @param colorToUse       color to use
-     * @return new x position
+     * @param conf             configuration supplying the monitor resolution
+     * @param saturationToUse  saturation preset used by the test pattern
+     * @param numbersList      sorted LED numbers used to identify the first and last LEDs
+     * @param ledNumWithOffset physical LED number including the configured offset
+     * @param x                horizontal position in canvas coordinates
+     * @param y                vertical position in canvas coordinates
+     * @param width            tile width in canvas pixels
+     * @param height           tile height in canvas pixels
+     * @param colorToUse       color index for the red, green, and blue test pattern
+     * @param coordinate       LED layout entry whose active flag determines whether to fill the tile or draw its outline
+     * @param sample           uniform test color, or null for the LED layout pattern
+     * @return tile border width in pixels
      */
     private int drawTile(Configuration conf, float saturationToUse, List<Integer> numbersList, int ledNumWithOffset,
-                         int x, int y, int width, int height, int colorToUse, LEDCoordinate coordinate) {
+                         int x, int y, int width, int height, int colorToUse, LEDCoordinate coordinate, Color sample) {
         int taleBorder = LEDCoordinate.calculateTaleBorder(conf.getScreenResX());
         gc.setFill(Color.BLACK);
         gc.fillRect(x + taleBorder, y + taleBorder, width - taleBorder, height - taleBorder);
@@ -536,7 +517,7 @@ public class TestCanvas {
             gc.strokeRect(x + taleBorder, y + taleBorder, width - taleBorder, height - taleBorder);
         } else {
             // active tile -> use normal colors
-            if (GuiSingleton.getInstance().selectedChannel.equals(java.awt.Color.BLACK)) {
+            if (sample == null) {
                 if (ledNumWithOffset == numbersList.getFirst() || ledNumWithOffset == numbersList.getLast()) {
                     if (MainSingleton.getInstance().config.isMultiScreenSingleDevice() && MainSingleton.getInstance().whoAmI == 2) {
                         gc.setFill(new Color(0.0, 1.0, 0.8, 1.0));
@@ -563,22 +544,10 @@ public class TestCanvas {
                     );
                     gc.setFill(javafxRainbowColor);
                 }
-            } else if (GuiSingleton.getInstance().selectedChannel.equals(java.awt.Color.WHITE)) {
-                gc.setFill(new Color(1.0F, 1.0F, 1.0F, saturationToUse));
-            } else if (GuiSingleton.getInstance().selectedChannel.equals(java.awt.Color.GRAY)) {
-                java.awt.Color awtTileColor = ColorUtilities.HSLtoRGB(0, 0, saturationToUse + ((GuiSingleton.getInstance().hueTestImageValue / 30F) / 2F));
-                Color javafxTileColor = new Color(awtTileColor.getRed() / 255F, awtTileColor.getGreen() / 255F, awtTileColor.getBlue() / 255F, 1);
-                if (javafxTileColor.getRed() == 0 && javafxTileColor.getGreen() == 0 && javafxTileColor.getBlue() == 0) {
-                    javafxTileColor = new Color(0.03F, 0.03F, 0.03F, 1);
-                }
-                gc.setFill(javafxTileColor);
+                drawFirstAndLastLed(numbersList, ledNumWithOffset);
             } else {
-                java.awt.Color awtTileColor = ColorUtilities.HSLtoRGB(GuiSingleton.getInstance().hueTestImageValue / Constants.DEGREE_360,
-                        saturationToUse, 0.5F);
-                Color javafxTileColor = new Color(awtTileColor.getRed() / 255F, awtTileColor.getGreen() / 255F, awtTileColor.getBlue() / 255F, 1);
-                gc.setFill(javafxTileColor);
+                gc.setFill(sample);
             }
-            drawFirstAndLastLed(numbersList, ledNumWithOffset);
         }
         return taleBorder;
     }
@@ -663,38 +632,37 @@ public class TestCanvas {
     }
 
     /**
-     * Draw a circular close button with an "X" glyph, used both by the tooltip overlay
-     * and by the RLE visual map overlay so both share the exact same look and feel.
+     * Restores the existing Test Image and its preview controls. The diagnostic
+     * handler remains attached so the same panel and timeline can stay visible.
      *
-     * @param x    top-left x position of the button
-     * @param y    top-left y position of the button
-     * @param size button width/height (square)
-     * @return the bounds of the drawn button, useful for hit-testing clicks
+     * @param interactionHandler fresh input handler for the LED editor
+     * @param conf               configuration used to redraw the Test Image
      */
-    public Rectangle2D drawCloseButton(double x, double y, double size) {
-        LinearGradient closeBtnGradient = new LinearGradient(
-                0, y, 0, y + size, false, CycleMethod.NO_CYCLE,
-                new Stop(0, Color.rgb(50, 50, 50)),
-                new Stop(1, Color.rgb(20, 20, 20))
-        );
-        gc.setFill(closeBtnGradient);
-        gc.fillRoundRect(x, y, size, size, 4, 4);
-        gc.setStroke(Color.rgb(255, 255, 255, 0.6));
-        gc.setLineWidth(1);
-        gc.strokeRoundRect(x, y, size, size, 4, 4);
-        // Draw "X"
-        gc.setStroke(Color.rgb(255, 255, 255, 0.9));
-        gc.setLineWidth(2);
-        double margin = size * (4.0 / 18.0);
-        gc.strokeLine(x + margin, y + margin, x + size - margin, y + size - margin);
-        gc.strokeLine(x + margin, y + size - margin, x + size - margin, y + margin);
-        return new Rectangle2D(x, y, size, size);
+    public void refreshExisting(TcInteractionHandler interactionHandler, Configuration conf) {
+        stopCaptureBackgroundRefresh();
+        this.interactionHandler = interactionHandler;
+        // Re read the config from disk so configHistory holds the original (saved) state,
+        // not the in memory modified one. This ensures close() discards unsaved changes.
+        StorageManager sm = new StorageManager();
+        this.configHistory = new ArrayList<>();
+        this.configHistory.add(sm.readProfileInUseConfig());
+        // Re register keyboard listeners on the reused canvas (same as buildAndShowTestImage)
+        interactionHandler.manageCanvasKeyPressed(0);
+        configureStageBoundsForCurrentMode();
+        // Reset the canvas to a clean black background before redrawing
+        gc.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
+        gc.setFill(Color.BLACK);
+        gc.fillRect(0, 0, canvas.getWidth(), canvas.getHeight());
+        drawTestShapes(conf, 0);
+        startCaptureBackgroundRefresh();
+        stage.show();
+        bringToFront();
     }
 
     /**
-     * Draw tooltip
+     * Draws the Test Image tooltip and records its close button for hit testing.
      *
-     * @param gc gc
+     * @param gc graphics context of the Test Image canvas
      */
     public void drawTooltip(GraphicsContext gc) {
         gc.save();
@@ -738,7 +706,7 @@ public class TestCanvas {
         double closeBtnSize = 18;
         double closeBtnX = x + boxWidth - closeBtnSize - 6;
         double closeBtnY = y + 6;
-        this.closeBtnBounds = drawCloseButton(closeBtnX, closeBtnY, closeBtnSize);
+        this.closeBtnBounds = drawCloseButton(gc, closeBtnX, closeBtnY, closeBtnSize);
         double textY = y + padding + (boxHeight - 2 * padding - textHeight) / 2 + lineHeights[0] / 2;
         for (int i = 0; i < lines.length; i++) {
             gc.setFill(Color.WHITE);
@@ -775,58 +743,50 @@ public class TestCanvas {
     }
 
     /**
-     * Draw before and after text on canvas
+     * Draws the test sample's RGB values before correction and its estimated LED values after correction.
      *
-     * @param conf            current config from file
-     * @param scaleRatio      aspect ratio of the current monitor
-     * @param saturationToUse use full or half saturation, this is influenced by the combo box
+     * @param conf            configuration supplying the monitor resolution for the label position
+     * @param scaleRatio      monitor scaling percentage used to convert screen pixels to canvas coordinates
+     * @param hslBefore       original RGB sample, or null for the LED layout pattern
      */
-    private void drawBeforeAfterText(Configuration conf, int scaleRatio, float saturationToUse) {
+    private void drawBeforeAfterText(Configuration conf, int scaleRatio, java.awt.Color hslBefore) {
         int textPos = itemsPositionY + imageHeight + Constants.FIREFLY_LUCIFERIN_FONT_SIZE + Constants.BEFORE_AFTER_TEXT_MARGIN;
-        if (!GuiSingleton.getInstance().selectedChannel.equals(java.awt.Color.BLACK)) {
+        if (hslBefore != null) {
             var ta = gc.getTextAlign();
             gc.setTextAlign(TextAlignment.CENTER);
             Effect glow = new Glow(1.0);
             gc.setEffect(glow);
-            java.awt.Color hslBefore;
-            if (GuiSingleton.getInstance().selectedChannel.equals(java.awt.Color.WHITE)) {
-                hslBefore = new java.awt.Color(1.0F, 1.0F, 1.0F);
-            } else if (GuiSingleton.getInstance().selectedChannel.equals(java.awt.Color.GRAY)) {
-                hslBefore = ColorUtilities.HSLtoRGB(0.0F, 0.0F, saturationToUse + ((GuiSingleton.getInstance().hueTestImageValue / 30F) / 2F));
-            } else {
-                hslBefore = ColorUtilities.HSLtoRGB(GuiSingleton.getInstance().hueTestImageValue / Constants.DEGREE_360, saturationToUse, 0.5F);
-            }
-            gc.setFill(new Color(hslBefore.getRed() / 255F, hslBefore.getGreen() / 255F, hslBefore.getBlue() / 255F, 1));
+            gc.setFill(sampleTextColor(hslBefore));
             gc.fillText(CommonUtility.getWord(LabelKey.TC_BEFORE_TEXT).replace("{0}", String.valueOf(hslBefore.getRed())).replace("{1}", String.valueOf(hslBefore.getGreen())).replace("{2}", String.valueOf(hslBefore.getBlue())), scaleDownResolution((conf.getScreenResX() / 2), scaleRatio), textPos);
-            var hslAfter = ImageProcessor.manageColors(hslBefore);
-            ColorRGBW colorRGBW;
-            if (hslAfter.getRGB() != hslBefore.getRGB()) {
-                colorRGBW = ColorUtilities.calculateRgbMode(hslAfter.getRed(), hslAfter.getGreen(), hslAfter.getBlue());
-                drawAfterText(conf, scaleRatio, textPos, colorRGBW);
-            } else {
-                colorRGBW = ColorUtilities.calculateRgbMode(hslBefore.getRed(), hslBefore.getGreen(), hslBefore.getBlue());
-                drawAfterText(conf, scaleRatio, textPos, colorRGBW);
-            }
+            java.awt.Color hslAfter = ImageProcessor.manageColors(hslBefore);
+            ColorRGBW colorRGBW = ColorUtilities.calculateRgbMode(hslAfter.getRed(), hslAfter.getGreen(), hslAfter.getBlue());
+            drawAfterText(conf, scaleRatio, textPos, colorRGBW);
             gc.setTextAlign(ta);
             gc.setEffect(null);
         }
     }
 
     /**
-     * Draw after text
+     * Keeps the RGB readouts legible on the black canvas even for near-black samples.
+     */
+    private Color sampleTextColor(java.awt.Color sample) {
+        Color color = Color.rgb(sample.getRed(), sample.getGreen(), sample.getBlue());
+        return color.getBrightness() < 0.3 ? Color.LIGHTGRAY : color;
+    }
+
+    /**
+     * Draws the corrected LED channel values using an RGB preview that includes the white component.
      *
-     * @param conf       current config from file
-     * @param scaleRatio aspect ratio of the current monitor
-     * @param textPos    text position
-     * @param colorRGBW  int colors
+     * @param conf      configuration supplying the monitor resolution for the label position
+     * @param scaleRatio monitor scaling percentage used to convert screen pixels to canvas coordinates
+     * @param textPos   vertical canvas position of the uncorrected label, used to place the corrected label below it
+     * @param colorRGBW estimated values for the red, green, blue, and white LED channels
      */
     private void drawAfterText(Configuration conf, int scaleRatio, int textPos, ColorRGBW colorRGBW) {
-        if (colorRGBW.getRed() == 0 && colorRGBW.getGreen() == 0 && colorRGBW.getBlue() == 0 && colorRGBW.getWhite() != 0) {
-            gc.setFill(new Color(colorRGBW.getWhite() / 255F, colorRGBW.getWhite() / 255F, colorRGBW.getWhite() / 255F, 1));
-        } else {
-            gc.setFill(new Color(colorRGBW.getRed() / 255F, colorRGBW.getGreen() / 255F, colorRGBW.getBlue() / 255F, 1));
-        }
-        String afterString = (MainSingleton.getInstance().config.getColorMode() > 1) ? CommonUtility.getWord(LabelKey.TC_AFTER_TEXT_RGBW) : CommonUtility.getWord(LabelKey.TC_AFTER_TEXT);
+        java.awt.Color preview = ColorUtilities.rgbPreview(colorRGBW);
+        gc.setFill(sampleTextColor(preview));
+        int mode = MainSingleton.getInstance().config.getColorMode();
+        String afterString = CommonUtility.getWord(mode >= 2 && mode <= 4 ? LabelKey.TC_AFTER_TEXT_RGBW : LabelKey.TC_AFTER_TEXT);
         afterString = afterString.replace("{0}", String.valueOf(colorRGBW.getRed()));
         afterString = afterString.replace("{1}", String.valueOf(colorRGBW.getGreen()));
         afterString = afterString.replace("{2}", String.valueOf(colorRGBW.getBlue()));
@@ -868,30 +828,18 @@ public class TestCanvas {
     }
 
     /**
-     * DisplayInfo a canvas, useful to test LED matrix
+     * Renders the capture preview or LED layout independently of the diagnostic panel.
      *
-     * @param conf       stored config
-     * @param saturation use full or half saturation, this is influenced by the combo box
+     * @param conf       configuration supplying the monitor dimensions and LED layout
+     * @param saturation zero-based index of the selected test saturation preset
      */
     public void drawTestShapes(Configuration conf, int saturation) {
-        if (isRleOverlayOnlyMode()) {
-            rleVisualMapHandler.drawOverlayOnly();
-            return;
-        }
         if (GuiSingleton.getInstance().isShowLiveCapture()) {
             drawLiveCapture();
             return;
         }
         LinkedHashMap<Integer, LEDCoordinate> ledMatrix;
-        float saturationToUse;
-        switch (saturation) {
-            case 1 -> saturationToUse = 0.75F;
-            case 2 -> saturationToUse = 0.50F;
-            case 3 -> saturationToUse = 0.25F;
-            case 4 -> saturationToUse = 0.15F;
-            case 5 -> saturationToUse = 0.99F;
-            default -> saturationToUse = 1.0F;
-        }
+        float saturationToUse = ColorCorrectionOptions.sampleSaturation(saturation);
         ledMatrix = conf.getLedMatrixInUse(Objects.requireNonNullElse(MainSingleton.getInstance().config, conf).getDefaultLedMatrix());
         int scaleRatio = conf.getOsScaling();
         gc.clearRect(0, 0, canvas.getWidth(), canvas.getHeight());
@@ -917,15 +865,16 @@ public class TestCanvas {
             }
         });
         Collections.sort(numbersList);
-        drawTiles(conf, ledMatrix, scaleRatio, saturationToUse, numbersList);
+        GuiSingleton gui = GuiSingleton.getInstance();
+        java.awt.Color sample = java.awt.Color.BLACK.equals(gui.selectedChannel) ? null
+                : ColorCorrectionOptions.sliderSampleColor(gui.testImageSliderValue, saturationToUse);
+        Color tileColor = sample == null ? null : Color.rgb(sample.getRed(), sample.getGreen(), sample.getBlue());
+        drawTiles(conf, ledMatrix, scaleRatio, saturationToUse, numbersList, tileColor);
         interactionHandler.enableDragging(conf, ledMatrix, saturation);
         MainSingleton.getInstance().config.getLedMatrix().get(MainSingleton.getInstance().config.getDefaultLedMatrix()).putAll(ledMatrix);
-        drawBeforeAfterText(conf, scaleRatio, saturationToUse);
+        drawBeforeAfterText(conf, scaleRatio, sample);
         if (tooltipVisible) {
             drawTooltip(gc);
-        }
-        if (rleVisualMapVisible) {
-            rleVisualMapHandler.drawRleVisualMap();
         }
     }
 
@@ -960,22 +909,6 @@ public class TestCanvas {
         }
     }
 
-    public void updateStageBounds() {
-        rleVisualMapHandler.updateStageBounds();
-    }
-
-    public void startOverlayOnlyMode() {
-        rleVisualMapHandler.startOverlayOnlyMode();
-    }
-
-    public void stopOverlayOnlyMode() {
-        rleVisualMapHandler.stopOverlayOnlyMode();
-    }
-
-    public void drawOverlayOnly() {
-        rleVisualMapHandler.drawOverlayOnly();
-    }
-
     /**
      * Start a periodic refresh that redraws the latest GStreamer capture as the test canvas
      * background. Needed because the capture is produced asynchronously after the stage is shown.
@@ -995,7 +928,7 @@ public class TestCanvas {
     }
 
     /**
-     * Redraw the canvas with the latest GStreamer capture frame.
+     * Refreshes the visible live preview even when diagnostics are also running.
      */
     private void refreshCaptureBackground() {
         if (!GuiSingleton.getInstance().isShowLiveCapture()) {

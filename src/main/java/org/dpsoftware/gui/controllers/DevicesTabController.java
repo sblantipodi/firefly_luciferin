@@ -89,7 +89,7 @@ public class DevicesTabController {
     @FXML
     private TableColumn<GlowWormDevice, Boolean> matterColumn;
     @FXML
-    private TableColumn<GlowWormDevice, Hyperlink> deviceIPColumn;
+    private TableColumn<GlowWormDevice, String> deviceIPColumn;
     @FXML
     private TableColumn<GlowWormDevice, String> deviceVersionColumn;
     @FXML
@@ -135,7 +135,8 @@ public class DevicesTabController {
     }
 
     /**
-     * Initialize controller with system's specs
+     * Bind the device table to the shared device list and configure its editable columns.
+     * The desktop cells create the hyperlinks for network devices.
      */
     @FXML
     protected void initialize() {
@@ -145,26 +146,31 @@ public class DevicesTabController {
         deviceBoardColumn.setCellValueFactory(cellData -> cellData.getValue().deviceBoardProperty());
         matterColumn.setCellValueFactory(cellData -> cellData.getValue().matterSupportedProperty());
         matterColumn.setCellFactory(CheckBoxTableCell.forTableColumn(matterColumn));
+        deviceIPColumn.setCellValueFactory(cellData -> cellData.getValue().deviceIPProperty());
         deviceIPColumn.setCellFactory(_ -> new TableCell<>() {
+            /**
+             * Display a clickable IP address or a non-interactive serial port name.
+             * Clear the previous graphic when the table reuses an empty cell.
+             *
+             * @param item  device IP address or serial port name
+             * @param empty whether the cell has no associated row data
+             */
             @Override
-            protected void updateItem(Hyperlink item, boolean empty) {
+            protected void updateItem(String item, boolean empty) {
                 super.updateItem(item, empty);
-                if (empty || getTableRow().getItem() == null) {
+                GlowWormDevice device = getTableRow() == null ? null : getTableRow().getItem();
+                if (empty || device == null || item == null) {
                     setGraphic(null);
                     setText(null);
                     return;
                 }
-                final Hyperlink link;
-                GlowWormDevice glowWormDevice = getTableRow().getItem();
-                if (glowWormDevice != null) {
-                    link = new Hyperlink(item != null ? item.getText() : glowWormDevice.getDeviceIP());
-                    if (glowWormDevice.getWifi().contains(Constants.DASH)) {
-                        link.setStyle(Constants.CSS_NO_UNDERLINE + Constants.TC_NO_BOLD_TEXT);
-                    } else {
-                        link.setOnAction(_ -> MainSingleton.getInstance().guiManager.surfToURL(Constants.HTTP + getTableRow().getItem().getDeviceIP()));
-                    }
-                    setGraphic(link);
+                Hyperlink link = new Hyperlink(item);
+                if (device.getWifi().contains(Constants.DASH)) {
+                    link.setStyle(Constants.CSS_NO_UNDERLINE + Constants.TC_NO_BOLD_TEXT);
+                } else {
+                    link.setOnAction(_ -> MainSingleton.getInstance().guiManager.surfToURL(Constants.HTTP + device.getDeviceIP()));
                 }
+                setGraphic(link);
             }
         });
         deviceVersionColumn.setCellValueFactory(cellData -> cellData.getValue().deviceVersionProperty());

@@ -97,24 +97,35 @@ public class LEDCoordinate {
     }
 
     /**
-     * Calculated start end of the satellite
+     * Resolves the inclusive LED range for a configured satellite.
      *
      * @param sat satellite where to do the calculation
      * @return record with start and end
      */
     public static getStartEndLeds getGetStartEndLeds(Satellite sat) {
+        return satelliteRange(sat.getZone(), MainSingleton.getInstance().ledNumber);
+    }
+
+    /**
+     * Resolves the selected zone without modifying the satellite when the bottom row is split.
+     *
+     * @param zone     stored zone name
+     * @param ledCount number of samples in the current capture
+     * @return one-based inclusive range, or zero bounds for a missing zone
+     */
+    public static getStartEndLeds satelliteRange(String zone, int ledCount) {
         int start, end;
-        LinkedHashMap<Integer, LEDCoordinate> ledMatrix = MainSingleton.getInstance().config.getLedMatrixInUse(MainSingleton.getInstance().config.getDefaultLedMatrix());
-        if (sat.getZone().equals(Enums.PossibleZones.ENTIRE_SCREEN.getBaseI18n())) {
+        if (zone.equals(Enums.PossibleZones.ENTIRE_SCREEN.getBaseI18n())) {
             start = 1;
-            end = MainSingleton.getInstance().ledNumber;
+            end = ledCount;
         } else {
-            String correctedColor = sat.getZone();
-            if (sat.getZone().equals(Enums.PossibleZones.TOP_RIGHT.getBaseI18n()) || sat.getZone().equals(Enums.PossibleZones.TOP_LEFT.getBaseI18n())) {
+            LinkedHashMap<Integer, LEDCoordinate> ledMatrix = MainSingleton.getInstance().config.getLedMatrixInUse(MainSingleton.getInstance().config.getDefaultLedMatrix());
+            String correctedColor = zone;
+            if (zone.equals(Enums.PossibleZones.TOP_RIGHT.getBaseI18n()) || zone.equals(Enums.PossibleZones.TOP_LEFT.getBaseI18n())) {
                 correctedColor = Enums.PossibleZones.TOP.getBaseI18n();
             }
             if (!CommonUtility.isSplitBottomRow(MainSingleton.getInstance().config.getSplitBottomMargin())) {
-                if (sat.getZone().equals(Enums.PossibleZones.BOTTOM_RIGHT.getBaseI18n()) || sat.getZone().equals(Enums.PossibleZones.BOTTOM_LEFT.getBaseI18n())) {
+                if (zone.equals(Enums.PossibleZones.BOTTOM_RIGHT.getBaseI18n()) || zone.equals(Enums.PossibleZones.BOTTOM_LEFT.getBaseI18n())) {
                     correctedColor = Enums.PossibleZones.BOTTOM.getBaseI18n();
                 }
             }
@@ -132,18 +143,18 @@ public class LEDCoordinate {
                     .stream()
                     .mapToInt(v -> v)
                     .max().orElse(0);
-            if (sat.getZone().equals(Enums.PossibleZones.TOP_RIGHT.getBaseI18n())) {
+            if (zone.equals(Enums.PossibleZones.TOP_RIGHT.getBaseI18n())) {
                 end = start + ((end - start) / 3);
             }
-            if (sat.getZone().equals(Enums.PossibleZones.TOP_LEFT.getBaseI18n())) {
+            if (zone.equals(Enums.PossibleZones.TOP_LEFT.getBaseI18n())) {
                 int segment = (end - start) / 3;
                 start = start + (segment * 2);
             }
             if (!CommonUtility.isSplitBottomRow(MainSingleton.getInstance().config.getSplitBottomMargin())) {
-                if (sat.getZone().equals(Enums.PossibleZones.BOTTOM_LEFT.getBaseI18n())) {
+                if (zone.equals(Enums.PossibleZones.BOTTOM_LEFT.getBaseI18n())) {
                     end = start + ((end - start) / 3);
                 }
-                if (sat.getZone().equals(Enums.PossibleZones.BOTTOM_RIGHT.getBaseI18n())) {
+                if (zone.equals(Enums.PossibleZones.BOTTOM_RIGHT.getBaseI18n())) {
                     int segment = (end - start) / 3;
                     start = start + (segment * 2);
                 }

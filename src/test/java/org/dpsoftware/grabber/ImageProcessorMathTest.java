@@ -24,12 +24,17 @@ package org.dpsoftware.grabber;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.config.Configuration;
+import org.dpsoftware.config.Constants;
+import org.dpsoftware.config.Enums;
+import org.dpsoftware.gui.GuiSingleton;
+import org.dpsoftware.gui.TestCanvas;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import java.nio.IntBuffer;
+import java.util.LinkedHashMap;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -136,6 +141,35 @@ class ImageProcessorMathTest {
     void hasBlackBars_noBlackAreas() {
         int[][] matrix = new int[3][50]; // all zeros
         assertFalse(ImageProcessor.hasBlackBars(matrix), "No black areas must not detect");
+    }
+
+    @Test
+    void automaticAspectRatioSkipsSwitchWhileTestCanvasIsVisible() {
+        GuiSingleton gui = GuiSingleton.getInstance();
+        TestCanvas previousCanvas = gui.testCanvas;
+        Configuration previousConfig = mockedInstance.config;
+        var previousMatrix = GStreamerGrabber.ledMatrix;
+        TestCanvas testCanvas = new TestCanvas();
+        Configuration config = new Configuration(new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashMap<>(), null);
+        config.setDefaultLedMatrix(Enums.AspectRatio.PILLARBOX.getBaseI18n());
+        IntBuffer frame = IntBuffer.allocate(100 * 100);
+
+        try {
+            gui.testCanvas = testCanvas;
+            mockedInstance.config = config;
+            for (boolean visible : new boolean[]{true, false}) {
+                testCanvas.setCaptureWindowVisible(visible);
+                for (int sample = 0; sample < Constants.REQUIRED_CONFIRMATIONS; sample++) {
+                    ImageProcessor.autodetectBlackBars(100, 100, frame);
+                }
+                Enums.AspectRatio expected = visible ? Enums.AspectRatio.PILLARBOX : Enums.AspectRatio.FULLSCREEN;
+                assertEquals(expected.getBaseI18n(), config.getDefaultLedMatrix());
+            }
+        } finally {
+            gui.testCanvas = previousCanvas;
+            mockedInstance.config = previousConfig;
+            GStreamerGrabber.ledMatrix = previousMatrix;
+        }
     }
 
     // --- getWidthPlusStride ---

@@ -491,9 +491,228 @@ body.server-down > :not(#offlineOverlay) {
     color: #fff;
 }
 
-#whiteTemperature,
 #brightness {
     accent-color: orange;
+}
+
+.cc-range[data-axis] {
+    --cc-color: hsl(var(--cc-hue) 100% 50%);
+    --cc-tint: hsl(var(--cc-hue) 100% 75%);
+}
+
+.cc-range[data-axis="SATURATION"],
+.cc-range[data-axis="GAIN"] {
+    --cc-track: linear-gradient(to right, #81868c, var(--cc-tint), var(--cc-color));
+}
+
+.cc-range[data-axis="HUE"] {
+    --cc-track: linear-gradient(to right, hsl(calc(var(--cc-hue) - 30deg) 100% 50%),
+    var(--cc-color), hsl(calc(var(--cc-hue) + 30deg) 100% 50%));
+}
+
+.cc-range[data-axis="LIGHTNESS"] {
+    --cc-track: linear-gradient(to right, #15191d, var(--cc-color), #f7f9fb);
+}
+
+#whiteTemperature {
+    --cc-track: linear-gradient(to right, #ffc74c, #fff, #aaffff);
+}
+
+#ccSampleHue {
+    --cc-track: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+
+.cc-range::-webkit-slider-runnable-track {
+    background: var(--cc-track);
+}
+
+.cc-range::-moz-range-track {
+    background: var(--cc-track);
+}
+
+.cc-range:not(:disabled)::-webkit-slider-thumb {
+    background-color: #9adef5;
+    border: 1px solid #31718b;
+}
+
+.cc-range:not(:disabled)::-moz-range-thumb {
+    background-color: #9adef5;
+    border: 1px solid #31718b;
+}
+
+#colorCorrectionControls {
+    min-width: 0;
+}
+
+.cc-row {
+    display: grid;
+    grid-template-columns: minmax(5.5rem, 0.6fr) repeat(3, minmax(0, 1fr));
+    gap: 0.5rem 1rem;
+    align-items: center;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--bs-border-color, #ced4da);
+}
+
+.cc-header {
+    font-weight: 600;
+}
+
+.cc-axis-label {
+    display: none;
+}
+
+.cc-slider-track {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.cc-slider-track input {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+}
+
+.cc-slider-track output {
+    min-width: 3.5ch;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.cc-white-balance,
+.cc-preview {
+    min-width: 0;
+    margin: 1rem 0;
+    padding: 0.75rem;
+    border: 1px solid var(--bs-border-color, #ced4da);
+    border-radius: 0.4rem;
+}
+
+.cc-white-balance legend,
+.cc-preview legend {
+    float: none;
+    width: auto;
+    padding: 0 0.35rem;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.cc-gains {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    gap: 0.75rem;
+}
+
+.cc-gain-label {
+    display: block;
+}
+
+.cc-samples {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+}
+
+.cc-sample {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    overflow-wrap: anywhere;
+}
+
+.cc-sample-values {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.cc-swatch {
+    flex: none;
+    width: 3.3rem;
+    height: 3.3rem;
+    border: 1px solid var(--bs-border-color, #ced4da);
+    border-radius: 0.25rem;
+}
+
+@media (max-width: 575.98px) {
+    .cc-header {
+        display: none;
+    }
+
+    .cc-row {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        column-gap: 0.65rem;
+    }
+
+    .cc-row-label {
+        grid-column: 1 / -1;
+    }
+
+    .cc-axis-label {
+        display: block;
+        font-size: 0.8rem;
+        overflow-wrap: anywhere;
+    }
+
+    .cc-row .cc-slider-track {
+        display: grid;
+        gap: 0.1rem;
+    }
+
+    .cc-row .cc-slider-track output {
+        text-align: center;
+    }
+
+    .cc-gains {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .cc-preview {
+        container-type: inline-size;
+    }
+
+    .cc-sample {
+        display: grid;
+        grid-row: span 3;
+        grid-template-rows: subgrid;
+        justify-items: start;
+        align-items: start;
+        row-gap: 0.3rem;
+    }
+
+    .cc-sample-caption {
+        display: contents;
+    }
+
+    .cc-sample-label {
+        font-size: 0.875rem;
+        line-height: 1.35;
+        text-wrap: balance;
+    }
+
+    .cc-sample-values {
+        color: var(--muted, #52606d);
+        font-size: 0.8125rem;
+    }
+}
+
+@container (width < 14.5rem) {
+    .cc-samples {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .cc-sample {
+        display: flex;
+        grid-row: auto;
+        align-items: center;
+        column-gap: 0.375rem;
+    }
+
+    .cc-sample-caption {
+        display: grid;
+        gap: 0.25rem;
+    }
 }
 
 /* Color picker, fixed width to match the iro picker size. */

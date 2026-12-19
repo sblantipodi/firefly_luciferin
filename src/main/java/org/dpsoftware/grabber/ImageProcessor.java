@@ -34,6 +34,7 @@ import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.Enums;
 import org.dpsoftware.config.EnvConstants;
+import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.LabelKey;
 import org.dpsoftware.gui.elements.Satellite;
 import org.dpsoftware.lut.CubeLutToneMap;
@@ -107,12 +108,11 @@ public class ImageProcessor {
     }
 
     /**
-     * Screen Capture and analysis
+     * Captures a desktop frame and averages each LED zone, excluding the borders of visible test tiles.
      *
-     * @param robot an AWT Robot instance for screen capture.
-     *              One instance every three threads seems to be the hot spot for performance.
-     * @param image screenshot image
-     * @return array of LEDs containing the avg color to be displayed on the LED strip
+     * @param robot desktop capture source when using AWT and no image is supplied
+     * @param image optional frame to process in place of a new desktop capture
+     * @return corrected floating-point colors in LED matrix order
      */
     public static ColorFloat[] getColors(Robot robot, BufferedImage image) {
         // Choose between CPU and GPU acceleration
@@ -134,12 +134,21 @@ public class ImageProcessor {
                 GrabberSingleton.getInstance().ledMatrix = MainSingleton.getInstance().config.getLedMatrixInUse(MainSingleton.getInstance().config.getDefaultLedMatrix());
             }
         }
-        int osScaling = MainSingleton.getInstance().config.getOsScaling();
+        Configuration config = MainSingleton.getInstance().config;
+        int osScaling = config.getOsScaling();
+        BufferedImage screen = GrabberSingleton.getInstance().screen;
+        TestImageSampling testImage = TestImageSampling.forFrame(config, screen.getWidth(), screen.getHeight());
         ColorFloat[] ledsFloat = new ColorFloat[GrabberSingleton.getInstance().ledMatrix.size()];
         // We need an ordered collection so no parallelStream here
-        GrabberSingleton.getInstance().ledMatrix.forEach((key, value) ->
-                ledsFloat[key - 1] = getAverageColor(value, osScaling)
-        );
+        if (testImage == null) {
+            GrabberSingleton.getInstance().ledMatrix.forEach((key, value) ->
+                    ledsFloat[key - 1] = getAverageColor(value, osScaling));
+        } else {
+            GrabberSingleton.getInstance().ledMatrix.forEach((key, value) -> {
+                Rectangle tile = testImage.interior(value);
+                ledsFloat[key - 1] = averageRegion(screen, tile.x, tile.y, tile.width, tile.height, value.isActive());
+            });
+        }
         averageOnAllLeds(ledsFloat);
         return ledsFloat;
     }
@@ -154,9 +163,7 @@ public class ImageProcessor {
      * @return the color with inverse gamma applied, ready for accurate screen display
      */
     public static Color inverseGammaCorrection(Color color) {
-        Configuration config = MainSingleton.getInstance().config;
-        double gamma = config.isEnableAutomaticGamma() ? Double.longBitsToDouble(currentGammaAtomic.get()) : MainSingleton.getInstance().config.getGamma();
-        double invGamma = 1.0 / gamma;
+        double invGamma = 1.0 / effectiveGamma(MainSingleton.getInstance().config);
         return new Color(
                 clamp((int) (255.0 * Math.pow(color.getRed() / 255.0, invGamma))),
                 clamp((int) (255.0 * Math.pow(color.getGreen() / 255.0, invGamma))),
@@ -166,8 +173,8 @@ public class ImageProcessor {
 
     /**
      * Float-based color correction pipeline that avoids intermediate quantization.
-     * Computes the average from raw channel sums, applies HSL corrections, gamma, luminosity threshold,
-     * night light, and brightness limiter all in floating-point. Converts to 8-bit only at the end.
+     * Computes the average from raw channel sums and applies HSL corrections, gamma, luminosity threshold,
+     * and night light in floating point. The returned color is converted to 8-bit later in the capture pipeline.
      *
      * @param r          sum of red channel values
      * @param g          sum of green channel values
@@ -185,6 +192,7 @@ public class ImageProcessor {
      * Capture-loop variant that keeps one LUT snapshot per frame and reuses a caller-owned RGB buffer.
      * The scratch array must have three elements when the LUT is enabled and must not be shared by
      * concurrent callers. Returned colors do not retain the scratch array.
+     * Peak brightness is checked against the effective brightness when the frame is sent.
      */
     static ColorFloat correctColors(int r, int g, int b, int pickNumber, boolean active,
                                     CubeLutToneMap.ToneMapper mapper, float[] lutOutput) {
@@ -221,33 +229,38 @@ public class ImageProcessor {
                 default -> adjusted;
             };
         }
-        // Brightness limiter to limit strobo effect
-        if (MainSingleton.getInstance().config.getBrightnessLimiter() != 1.0F) {
-            float[] hsl = ColorUtilities.RGBtoHSLFloat(adjusted.r(), adjusted.g(), adjusted.b());
-            if (hsl[2] >= MainSingleton.getInstance().config.getBrightnessLimiter()) {
-                hsl[2] = MainSingleton.getInstance().config.getBrightnessLimiter();
-            }
-            float[] rgb = ColorUtilities.HSLtoRGBFloat(hsl[0], hsl[1], hsl[2]);
-            adjusted = new ColorFloat(rgb[0], rgb[1], rgb[2]);
-        }
         if (!active) adjusted = ColorFloat.BLACK;
         return adjusted;
     }
 
     /**
-     * Adjust gamma based on a given color using adaptive gamma correction.
-     * On dark scenes, gamma is reduced to prevent colors from being crushed to black.
-     * On bright scenes, the configured gamma is used as-is.
-     * The transition between the two is smooth using a smoothstep function.
+     * Resolves the gamma used for capture, highlight correction, and calibration previews.
+     *
+     * @param config profile providing the gamma settings
+     * @return the current adaptive exponent when enabled, or the configured fixed exponent
+     */
+    public static double effectiveGamma(Configuration config) {
+        return config.isEnableAutomaticGamma() ? Double.longBitsToDouble(currentGammaAtomic.get()) : config.getGamma();
+    }
+
+    /**
+     * Applies the current fixed or adaptive gamma to a captured color.
      *
      * @param color the color to adjust
      * @return the gamma corrected color
      */
     static ColorFloat gammaCorrection(ColorFloat color) {
-        Configuration config = MainSingleton.getInstance().config;
-        double gamma = config.isEnableAutomaticGamma()
-                ? Double.longBitsToDouble(currentGammaAtomic.get())
-                : MainSingleton.getInstance().config.getGamma();
+        return gammaCorrection(color, effectiveGamma(MainSingleton.getInstance().config));
+    }
+
+    /**
+     * Converts a screen sample to LED drive values with the specified gamma.
+     *
+     * @param color source RGB components on the 0 to 255 scale
+     * @param gamma exponent used for all three channels
+     * @return gamma-corrected RGB components clamped to the 0 to 255 scale
+     */
+    public static ColorFloat gammaCorrection(ColorFloat color, double gamma) {
         return new ColorFloat(
                 (float) (255.0 * Math.pow(color.r() / 255.0, gamma)),
                 (float) (255.0 * Math.pow(color.g() / 255.0, gamma)),
@@ -303,12 +316,10 @@ public class ImageProcessor {
     }
 
     /**
-     * Hue/Saturation/Lightness management operating on floats.
-     * Applies per-channel HSL corrections and neighboring color interpolation,
-     * returning a ColorFloat to avoid intermediate quantization.
+     * Applies HSL corrections and interpolates neighboring sectors before wrapping the hue on the color wheel.
      *
-     * @param color the color to adjust (components in 0..255 float range)
-     * @return corrected color as ColorFloat
+     * @param color RGB color with floating-point components on the 0 to 255 scale
+     * @return corrected RGB color without intermediate integer quantization
      */
     static ColorFloat manageColorsFloat(ColorFloat color) {
         float[] hsl = ColorUtilities.RGBtoHSLFloat(color.r(), color.g(), color.b());
@@ -349,12 +360,8 @@ public class ImageProcessor {
             log.error("HSV color out of range, this may cause flickering.");
         }
         if (hslCorrectedColor.getSaturation() != null || hslCorrectedColor.getLightness() != null || hslCorrectedColor.getHue() != 0) {
-            float hueToUse = hslColor.getHue() + hslCorrectedColor.getHue();
-            if (hueToUse < 0.0F) {
-                hueToUse = 1.0F + hueToUse;
-            }
             float[] result = ColorUtilities.HSLtoRGBFloat(
-                    hueToUse,
+                    correctedHue(hslColor, hslCorrectedColor),
                     hslCorrectedColor.getSaturation() != null ? hslCorrectedColor.getSaturation() : hslColor.getSaturation(),
                     hslCorrectedColor.getLightness() != null ? hslCorrectedColor.getLightness() : hslColor.getLightness()
             );
@@ -463,18 +470,14 @@ public class ImageProcessor {
     }
 
     /**
-     * Get the average color from the screen buffer section captured by a screenshot as ColorFloat.
+     * Averages the configured LED zone in a desktop frame or power-saving screenshot.
      *
      * @param ledCoordinate        led X,Y coordinates
      * @param osScaling            OS scaling percentage
      * @param getAverageScreenshot if the buffer comes from a screenshot, apply os scaling
-     * @return the average color as ColorFloat
+     * @return the corrected average color, or black for an inactive LED
      */
     public static ColorFloat getAverageColor(LEDCoordinate ledCoordinate, int osScaling, boolean getAverageScreenshot) {
-        int r = 0, g = 0, b = 0;
-        int pickNumber = 0;
-        int width = GrabberSingleton.getInstance().screen.getWidth() - 1;
-        int height = GrabberSingleton.getInstance().screen.getHeight() - 1;
         int xCoordinate;
         int yCoordinate;
         if (getAverageScreenshot || MainSingleton.getInstance().config.getCaptureMethod().equals(Configuration.CaptureMethod.CPU.name())) {
@@ -484,19 +487,39 @@ public class ImageProcessor {
             xCoordinate = ledCoordinate.getX();
             yCoordinate = ledCoordinate.getY();
         }
-        // We start with a negative offset
-        for (int x = 0; x < ledCoordinate.getWidth(); x++) {
-            for (int y = 0; y < ledCoordinate.getHeight(); y++) {
+        return averageRegion(GrabberSingleton.getInstance().screen, xCoordinate, yCoordinate,
+                ledCoordinate.getWidth(), ledCoordinate.getHeight(), ledCoordinate.isActive());
+    }
+
+    /**
+     * Averages a rectangle already expressed in captured pixels and applies the capture corrections.
+     *
+     * @param screen       captured desktop image
+     * @param xCoordinate  first column to sample
+     * @param yCoordinate  first row to sample
+     * @param regionWidth  number of columns to sample
+     * @param regionHeight number of rows to sample
+     * @param active       whether the LED is enabled
+     * @return the corrected average color, or black for an inactive LED
+     */
+    private static ColorFloat averageRegion(BufferedImage screen, int xCoordinate, int yCoordinate,
+                                            int regionWidth, int regionHeight, boolean active) {
+        int r = 0, g = 0, b = 0;
+        int pickNumber = 0;
+        int width = screen.getWidth() - 1;
+        int height = screen.getHeight() - 1;
+        for (int x = 0; x < regionWidth; x++) {
+            for (int y = 0; y < regionHeight; y++) {
                 int offsetX = (xCoordinate + x);
                 int offsetY = (yCoordinate + y);
-                int rgb = GrabberSingleton.getInstance().screen.getRGB(Math.min(offsetX, width), Math.min(offsetY, height));
+                int rgb = screen.getRGB(Math.min(offsetX, width), Math.min(offsetY, height));
                 r += (rgb >> 16) & 0xFF;
                 g += (rgb >> 8) & 0xFF;
                 b += rgb & 0xFF;
                 pickNumber++;
             }
         }
-        return correctColors(r, g, b, pickNumber, ledCoordinate.isActive());
+        return correctColors(r, g, b, pickNumber, active);
     }
 
     /**
@@ -512,24 +535,40 @@ public class ImageProcessor {
     }
 
     /**
-     * Adjust white balance via Firefly Luciferin. This method kicks in when screen capture is active.
-     * When screen capture is not active white balance is done via the Glow Worm Luciferin firmware.
+     * Applies the configured color temperature to the captured LED colors in place.
      *
-     * @param leds to adjust
+     * @param leds frame of floating-point RGB colors whose entries receive the temperature correction
      */
     public static void adjustStripWhiteBalance(ColorFloat[] leds) {
-        int tempOffset = MainSingleton.getInstance().config.getWhiteTemperature();
-        if (tempOffset != 65) {
-            if (tempOffset < 65) {
-                tempOffset = 65 - tempOffset;
-            } else {
-                tempOffset = -(tempOffset - 65);
-            }
-            tempOffset = tempOffset * 20;
+        int whiteTemperature = MainSingleton.getInstance().config.getWhiteTemperature();
+        if (whiteTemperature != Constants.DEFAULT_WHITE_TEMP) {
+            int tempOffset = whiteTemperatureOffset(whiteTemperature);
             for (int i = 0; i < leds.length; i++) {
                 leds[i] = adjustWhiteBalance(leds[i], tempOffset);
             }
         }
+    }
+
+    /**
+     * Applies the capture pipeline's color temperature to a calibration sample.
+     *
+     * @param color            sample RGB components on the 0 to 255 scale
+     * @param whiteTemperature configured temperature in hundreds of kelvin, with 65 representing 6500 K
+     * @return the sample at the neutral temperature or the temperature-adjusted color otherwise
+     */
+    public static ColorFloat applyWhiteTemperature(ColorFloat color, int whiteTemperature) {
+        return whiteTemperature == Constants.DEFAULT_WHITE_TEMP
+                ? color : adjustWhiteBalance(color, whiteTemperatureOffset(whiteTemperature));
+    }
+
+    /**
+     * Converts a configured color temperature to the offset used by the capture pipeline.
+     *
+     * @param whiteTemperature configured temperature in hundreds of kelvin
+     * @return signed correction offset, with positive values warming the color and negative values cooling it
+     */
+    private static int whiteTemperatureOffset(int whiteTemperature) {
+        return (Constants.DEFAULT_WHITE_TEMP - whiteTemperature) * 20;
     }
 
     /**
@@ -608,6 +647,10 @@ public class ImageProcessor {
      * @param aspectRatio aspect ratio to use
      */
     private static void applyAspectRatio(Enums.AspectRatio aspectRatio) {
+        var testCanvas = GuiSingleton.getInstance().testCanvas;
+        if (testCanvas != null && testCanvas.isCaptureWindowVisible()) {
+            return;
+        }
         if (MainSingleton.getInstance().config.getDefaultLedMatrix().equals(aspectRatio.getBaseI18n())) {
             return;
         }
@@ -719,10 +762,10 @@ public class ImageProcessor {
     }
 
     /**
-     * Hue Saturation and Lightness management
+     * Applies the current HSL correction to a preview color, including hue wrapping across red.
      *
-     * @param color color to manage
-     * @return RGB integer, needs bit shifting
+     * @param color original RGB sample with components on the 0 to 255 scale
+     * @return corrected RGB color with 8-bit components
      */
     @SuppressWarnings("all")
     public static Color manageColors(Color color) {
@@ -768,14 +811,23 @@ public class ImageProcessor {
             log.error("HSV color out of range, this may cause flickering.");
         }
         if (hslCorrectedColor.getSaturation() != null || hslCorrectedColor.getLightness() != null || hslCorrectedColor.getHue() != 0) {
-            float hueToUse = hslColor.getHue() + hslCorrectedColor.getHue();
-            if (hueToUse < 0.0F) {
-                hueToUse = 1.0F + hueToUse; // hueToUse is a negative value, I add it to subtract to hueToUse
-            }
-            return ColorUtilities.HSLtoRGB(hueToUse, hslCorrectedColor.getSaturation() != null ? hslCorrectedColor.getSaturation() : hslColor.getSaturation(),
+            return ColorUtilities.HSLtoRGB(correctedHue(hslColor, hslCorrectedColor),
+                    hslCorrectedColor.getSaturation() != null ? hslCorrectedColor.getSaturation() : hslColor.getSaturation(),
                     hslCorrectedColor.getLightness() != null ? hslCorrectedColor.getLightness() : hslColor.getLightness());
         }
         return color;
+    }
+
+    /**
+     * Applies the hue shift and wraps across red in either direction.
+     *
+     * @param color      original HSL color with hue expressed as a fraction of a turn
+     * @param correction HSL adjustment with the hue shift expressed as a fraction of a turn
+     * @return shifted hue in the range [0, 1)
+     */
+    private static float correctedHue(HSLColor color, HSLColor correction) {
+        float hue = color.getHue() + correction.getHue();
+        return hue - (float) Math.floor(hue);
     }
 
     /**
@@ -856,6 +908,53 @@ public class ImageProcessor {
             valueToUse += correctionUnit * (Constants.HSL_TOLERANCE - distance);
         }
         return valueToUse;
+    }
+
+    /**
+     * Maps a capture zone to a satellite segment without rounding the RGB channels.
+     * Each output covers an equal span of the source. Fractional boundaries split
+     * the contribution of a source LED between its neighbors. Missing zones stay black.
+     *
+     * @param source  colors in capture order
+     * @param zone    stored name of the selected zone
+     * @param target  satellite samples in logical order
+     * @param offset  first destination index
+     * @param count   number of destination LEDs in this segment
+     * @param uniform whether the entire segment shares the zone average
+     */
+    public static void resampleZone(ColorFloat[] source, String zone, ColorFloat[] target, int offset, int count, boolean uniform) {
+        if (count == 0) return;
+        var range = LEDCoordinate.satelliteRange(zone, source.length);
+        int first = range.start() - 1;
+        int length = range.end() - first;
+        if (first < 0 || length <= 0 || range.end() > source.length) {
+            Arrays.fill(target, offset, offset + count, ColorFloat.BLACK);
+            return;
+        }
+        if (!uniform && length == count) {
+            System.arraycopy(source, first, target, offset, count);
+            return;
+        }
+        // Integer boundaries avoid drift. One source LED spans 'bins' units,
+        // and each output bin spans 'length' units, including the final bin.
+        int bins = uniform ? 1 : count;
+        for (int i = 0; i < bins; i++) {
+            long start = (long) i * length;
+            long end = start + length;
+            double red = 0, green = 0, blue = 0;
+            for (long position = start; position < end; ) {
+                int index = (int) (position / bins);
+                long next = Math.min(end, (long) (index + 1) * bins);
+                double weight = next - position;
+                ColorFloat color = source[first + index];
+                red += color.r() * weight;
+                green += color.g() * weight;
+                blue += color.b() * weight;
+                position = next;
+            }
+            target[offset + i] = new ColorFloat((float) (red / length), (float) (green / length), (float) (blue / length));
+        }
+        if (uniform) Arrays.fill(target, offset, offset + count, target[offset]);
     }
 
     /**

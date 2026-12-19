@@ -46,6 +46,8 @@ public class GammaDialogController {
     @FXML
     public ComboBox<String> gammaLevel;
     @FXML
+    public CheckBox dithering;
+    @FXML
     public Button okButton;
     @FXML
     public Button applyButton;
@@ -83,6 +85,7 @@ public class GammaDialogController {
     public void initDefaultValues() {
         enableAutomaticGammaCheck.setSelected(true);
         gammaLevel.setValue(Enums.GammaLevel.MEDIUM.getI18n());
+        dithering.setSelected(false);
     }
 
     /**
@@ -93,6 +96,7 @@ public class GammaDialogController {
     public void initValuesFromSettingsFile(Configuration currentConfig) {
         enableAutomaticGammaCheck.setSelected(currentConfig.isEnableAutomaticGamma());
         gammaLevel.setValue(Enums.GammaLevel.findByValue(currentConfig.getGammaLevel()).getI18n());
+        dithering.setSelected(currentConfig.isDithering());
         toggleValues();
         setTooltips();
     }
@@ -110,6 +114,7 @@ public class GammaDialogController {
     private void setTooltips() {
         GuiManager.createTooltip(LabelKey.TOOLTIP_GAMMA_ENABLE_AUTO, enableAutomaticGammaCheck);
         GuiManager.createTooltip(LabelKey.TOOLTIP_GAMMA_LEVEL, gammaLevel);
+        GuiManager.createTooltip(LabelKey.TOOLTIP_GAMMA_DITHERING, dithering);
     }
 
     /**
@@ -152,6 +157,7 @@ public class GammaDialogController {
     @FXML
     public void save(Configuration config) {
         GammaOptions.apply(config, enableAutomaticGammaCheck.isSelected(), gammaLevel.getValue());
+        config.setDithering(dithering.isSelected());
     }
 
 }

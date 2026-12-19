@@ -76,11 +76,11 @@ public class GetDeviceTool extends AbstractMcpTool {
     }
 
     /**
-     * Execute the tool by collecting device names from the GUI table on the FX thread.
+     * Collect the names of detected devices from the shared device list.
      *
      * @param arguments unused, retained for interface compatibility
      * @return a text result containing the JSON array of detected device names
-     * @throws Exception if execution on the FX thread fails
+     * @throws Exception if the device query fails, times out or cannot be serialized
      */
     @Override
     public ObjectNode execute(JsonNode arguments) throws Exception {

@@ -4,6 +4,7 @@ import {sections} from './set-config-schema.js';
 import {state} from './set-config-state.js';
 import {buildEditableComboHtml, escapeHtml} from './set-config-ui.js';
 import {buildSatellitesHtml, collectSatellites, fillPickerControls} from './set-config-device.js';
+import {buildColorCorrectionHtml, colorCorrectionEdits, fillColorCorrection} from './set-config-color-correction.js';
 
 // Resolves the option list for a select field, preferring the server-provided options over the static schema defaults.
 function optionsFor(f) {
@@ -36,6 +37,12 @@ function sectionTitle(id) {
 
 // Builds the HTML markup for a single field (note, checkbox, select, number, text; special-casing the devices table and output device select).
 function buildFieldHtml(f) {
+    if (f.type === 'colorCorrection') {
+        return buildColorCorrectionHtml();
+    }
+    if (f.id === 'whiteTemperature') {
+        f = {...f, ...state.colorCorrection?.temperatureRange};
+    }
     var lbl = fieldLabel(f);
     if (f.id === 'devicesContent') {
         return '<div id="devicesTable" class="table-responsive"></div>';
@@ -122,7 +129,8 @@ function buildFieldHtml(f) {
     if (f.id === 'outputDevice') {
         inputHtml = '<select class="form-select" id="' + f.id + '"><option value="">--</option></select>';
     } else {
-        inputHtml = '<input type="' + inputType + '" class="form-control" id="' + f.id + '"' + (f.numeric ? ' inputmode="numeric"' + (f.digitsOnly ? ' pattern="[0-9]+"' : ' step="' + (f.step || '1') + '"') + (f.min != null ? ' min="' + f.min + '"' : '') + (f.max != null ? ' max="' + f.max + '"' : '') : '') + (f.type === 'time' && f.step ? ' step="' + f.step + '"' : '') + '>';
+        var inputClass = f.id === 'whiteTemperature' ? 'form-range cc-range' : 'form-control';
+        inputHtml = '<input type="' + inputType + '" class="' + inputClass + '" id="' + f.id + '"' + (f.numeric ? ' inputmode="numeric"' + (f.digitsOnly ? ' pattern="[0-9]+"' : ' step="' + (f.step || '1') + '"') + (f.min != null ? ' min="' + f.min + '"' : '') + (f.max != null ? ' max="' + f.max + '"' : '') : '') + (f.type === 'time' && f.step ? ' step="' + f.step + '"' : '') + '>';
     }
     if (f.type === 'range') {
         inputHtml += '<output class="d-block" id="' + f.id + 'Value" for="' + f.id + '"></output>';
@@ -152,7 +160,7 @@ function buildFieldsGrid(fields) {
     var html = '<div class="row g-3">';
     fields.forEach(function (f) {
         var colClass = (f.id === 'devicesContent' || f.id === 'improvContext' || f.id === 'improvAction'
-            || f.id === 'profilesControl' || f.id === 'satelliteManager')
+            || f.id === 'profilesControl' || f.id === 'satelliteManager' || f.type === 'colorCorrection')
             ? 'col-12' : 'col-12 col-md-6 col-lg-3';
         html += '<div class="' + colClass + '" id="field-' + f.id + '">' + buildFieldHtml(f) + '</div>';
     });
@@ -306,6 +314,10 @@ function updateGroupByOptions() {
 
 // Sets a single form control from the configuration value (handles checkboxes, selects with missing options, list fields and the staticGlowWormIp 'Auto' alias).
 function fillField(f, cfg) {
+    if (f.type === 'colorCorrection') {
+        fillColorCorrection(cfg.colorCorrection);
+        return;
+    }
     if (f.type === 'note' || f.type === 'info' || f.type === 'action' || f.type === 'satelliteManager' || f.type === 'readonly' || f.type === 'actions' || f.type === 'profiles' || f.provisioning) {
         return;
     }
@@ -426,6 +438,11 @@ export function fillForm(cfg) {
 
 // Reads a single form control back into the payload object, casting to the field type and applying field-specific conversions (e.g. 'Auto' to '-').
 function collectField(f, payload) {
+    if (f.type === 'colorCorrection') {
+        const changes = colorCorrectionEdits();
+        if (changes) payload.colorCorrection = changes;
+        return;
+    }
     if (f.type === 'note' || f.type === 'info' || f.type === 'action' || f.type === 'satelliteManager' || f.type === 'readonly' || f.type === 'actions' || f.type === 'profiles' || f.provisioning) {
         return;
     }

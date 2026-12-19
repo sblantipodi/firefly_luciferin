@@ -38,8 +38,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.dpsoftware.FireflyLuciferin;
 import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
-import org.dpsoftware.config.*;
-import org.dpsoftware.grabber.GrabberSingleton;
+import org.dpsoftware.config.Configuration;
+import org.dpsoftware.config.Constants;
+import org.dpsoftware.config.Enums;
+import org.dpsoftware.config.LocalizedEnum;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.LabelKey;
 import org.dpsoftware.gui.TestCanvas;
@@ -75,9 +77,6 @@ public class TcInteractionHandler {
     LEDCoordinate resizingLed = null;
     boolean selectionRectActive = false;
     double selRectStartX, selRectStartY, selRectEndX, selRectEndY;
-    private boolean draggingRleOverlay = false;
-    private double rleOverlayDragStartY;
-    private double rleOverlayDragStartOffset;
 
     /**
      * Constructor
@@ -149,7 +148,7 @@ public class TcInteractionHandler {
     }
 
     /**
-     * On mouse pressed
+     * Starts editing or selecting LED tiles on the Test Image canvas.
      *
      * @param conf       stored config
      * @param ledMatrix  led matrix
@@ -157,26 +156,6 @@ public class TcInteractionHandler {
      */
     private void onMousePressed(Configuration conf, LinkedHashMap<Integer, LEDCoordinate> ledMatrix, int saturation) {
         tc.getCanvas().setOnMousePressed(event -> {
-            if (GuiSingleton.getInstance().rleVisualMapVisible && tc.getRleOverlayXBounds() != null
-                    && tc.getRleOverlayXBounds().contains(event.getX(), event.getY())) {
-                tc.stopOverlayOnlyMode();
-                tc.stage.close();
-                GuiSingleton.getInstance().rleVisualMapVisible = false;
-                String losslessCompressionLog = System.getenv(EnvConstants.LUCIFERIN_LOSSLESS_COMPRESSION_LOG);
-                GrabberSingleton.getInstance().setLosslessCompressionLog(Constants.TRUE.equalsIgnoreCase(losslessCompressionLog));
-                return;
-            }
-            // Start dragging the RLE overlay panel (works both in overlay-only mode and when shown on top of the test canvas),
-            // but only if the click didn't land on the close button handled above.
-            if (GuiSingleton.getInstance().rleVisualMapVisible && tc.getRleOverlayPanelBounds() != null
-                    && tc.getRleOverlayPanelBounds().contains(event.getX(), event.getY())) {
-                draggingRleOverlay = true;
-                rleOverlayDragStartY = event.getScreenY();
-                rleOverlayDragStartOffset = tc.getRleOverlayYOffset();
-                tc.getCanvas().setCursor(Cursor.V_RESIZE);
-                return;
-            }
-            tc.setTooltipVisible(tc.isTooltipVisible());
             int mouseX = (int) event.getX();
             int mouseY = (int) event.getY();
             draggedLed = null;
@@ -466,7 +445,7 @@ public class TcInteractionHandler {
     }
 
     /**
-     * On mouse dragged
+     * Updates the active tile, resize handle or selection while the pointer moves.
      *
      * @param conf       stored config
      * @param saturation use full or half saturation, this is influenced by the combo box
@@ -474,19 +453,6 @@ public class TcInteractionHandler {
     private void onMouseDragged(Configuration conf, int saturation) {
         final int SNAP_THRESHOLD = tc.getTileDistance();
         tc.getCanvas().setOnMouseDragged(event -> {
-            if (draggingRleOverlay) {
-                double delta = event.getScreenY() - rleOverlayDragStartY;
-                tc.setRleOverlayYOffset(rleOverlayDragStartOffset + delta);
-                if (tc.isRleOverlayOnlyMode()) {
-                    tc.updateStageBounds();
-                }
-                if (GuiSingleton.getInstance().rleVisualMapVisible) {
-                    tc.drawOverlayOnly();
-                } else {
-                    tc.drawTestShapes(conf, saturation);
-                }
-                return;
-            }
             boolean snapEnabled = !event.isControlDown(); // disable snap when holding CTRL
             int mouseX = (int) event.getX();
             int mouseY = (int) event.getY();
@@ -634,8 +600,7 @@ public class TcInteractionHandler {
     }
 
     /**
-     * Determine the correct cursor for the current mouse position.
-     * Priority: RLE overlay close button > RLE overlay panel > top-right corner / LED num area / resize handle / shape > tooltip close button > default.
+     * Chooses the pointer for LED controls, tiles and the tooltip close button.
      *
      * @param mouseX         mouse X coordinate
      * @param mouseY         mouse Y coordinate
@@ -646,15 +611,6 @@ public class TcInteractionHandler {
      * @return the appropriate Cursor
      */
     private Cursor determineCursor(int mouseX, int mouseY, boolean overTopRight, boolean overResize, boolean overLedNumArea, boolean overShape) {
-        // Highest priority: RLE overlay controls
-        if (GuiSingleton.getInstance().rleVisualMapVisible) {
-            if (tc.getRleOverlayXBounds() != null && tc.getRleOverlayXBounds().contains(mouseX, mouseY)) {
-                return Cursor.HAND;
-            }
-            if (tc.getRleOverlayPanelBounds() != null && tc.getRleOverlayPanelBounds().contains(mouseX, mouseY)) {
-                return Cursor.V_RESIZE;
-            }
-        }
         // Shape related cursors (priority order)
         if (overTopRight || overLedNumArea) return Cursor.HAND;
         if (overResize) return Cursor.SE_RESIZE;
@@ -667,7 +623,7 @@ public class TcInteractionHandler {
     }
 
     /**
-     * On mouse released
+     * Finishes tile editing or selection and records the updated layout in the editor history.
      *
      * @param conf       stored config
      * @param ledMatrix  led matrix
@@ -675,11 +631,6 @@ public class TcInteractionHandler {
      */
     private void onMouseReleased(Configuration conf, LinkedHashMap<Integer, LEDCoordinate> ledMatrix, int saturation) {
         tc.getCanvas().setOnMouseReleased(event -> {
-            if (draggingRleOverlay) {
-                draggingRleOverlay = false;
-                tc.getCanvas().setCursor(Cursor.DEFAULT);
-                return;
-            }
             canvasClicked = false;
             draggingTile = false;
             if (selectionRectActive) {

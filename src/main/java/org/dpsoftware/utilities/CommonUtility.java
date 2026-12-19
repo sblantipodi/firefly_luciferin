@@ -45,7 +45,6 @@ import org.dpsoftware.managers.dto.ColorDto;
 import org.dpsoftware.managers.dto.LedMatrixInfo;
 import org.dpsoftware.managers.dto.StateDto;
 
-import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -744,10 +743,10 @@ public class CommonUtility {
     }
 
     /**
-     * Turn OFF LEDs
+     * Turns off the LEDs. Light firmware receives an explicit serial command that bypasses video pacing.
      *
      * @param currentConfig stored config
-     * @param qos           quality of service, 0 and 1 are supported, 2 is not supported. 0 is default.
+     * @param qos           MQTT quality of service for Full firmware, either 0 (default) or 1
      */
     public static void turnOffLEDs(Configuration currentConfig, int qos) {
         if (currentConfig != null) {
@@ -768,15 +767,8 @@ public class CommonUtility {
                 }
                 NetworkManager.publishToTopic(NetworkManager.getTopic(Constants.TOPIC_DEFAULT_MQTT), CommonUtility.toJsonString(stateDto), false, false, qos);
             } else {
-                java.awt.Color[] leds = new java.awt.Color[1];
-                try {
-                    leds[0] = new java.awt.Color(0, 0, 0);
-                    MainSingleton.getInstance().config.setBrightness(CommonUtility.getNightBrightness());
-                    SerialManager serialManager = new SerialManager();
-                    serialManager.sendColorsViaUSB(leds);
-                } catch (IOException e) {
-                    log.error(e.getMessage());
-                }
+                MainSingleton.getInstance().config.setBrightness(CommonUtility.getNightBrightness());
+                new SerialManager().sendSerialParams(0, 0, 0);
             }
         }
     }

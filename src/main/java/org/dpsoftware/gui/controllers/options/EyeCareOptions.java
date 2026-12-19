@@ -187,22 +187,24 @@ public final class EyeCareOptions {
     }
 
     /**
-     * Sends an LDR command using the firmware or legacy serial transport.
+     * Applies the LDR settings locally and sends the action to the device.
+     * Full firmware uses the network request. Light firmware stages the action
+     * for the next serial write and invokes {@code sendSerial} to send the settings.
      *
      * @param config     selected LDR settings
-     * @param action     firmware action: 2 calibrate, 3 reset, 4 save
-     * @param sendSerial sends legacy serial parameters when needed
-     * @return firmware response, or null for legacy serial devices
+     * @param action     firmware action code ({@code 2} calibrates, {@code 3} resets, {@code 4} saves)
+     * @param sendSerial callback that sends serial parameters for Light firmware
+     * @return the Full firmware response, or {@code null} for the serial path
      */
     public static TcpResponse programLdr(Configuration config, int action, Runnable sendSerial) {
         LdrDto dto = ldrCommand(config, action);
         Configuration runtime = MainSingleton.getInstance().config;
         applyLdrControls(runtime, dto.isLdrEnabled(), dto.isLdrTurnOff(), dto.getLdrInterval(), dto.getLdrMin());
-        MainSingleton.getInstance().ldrAction = action;
         if (config.isFullFirmware()) {
             return NetworkManager.publishToTopic(NetworkManager.getTopic(Constants.HTTP_SET_LDR),
                     CommonUtility.toJsonString(dto), true);
         }
+        MainSingleton.getInstance().ldrAction.set(action);
         sendSerial.run();
         return null;
     }

@@ -21,7 +21,6 @@
 */
 package org.dpsoftware.managers;
 
-import javafx.application.Platform;
 import javafx.scene.control.Alert;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -31,10 +30,8 @@ import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.audio.*;
 import org.dpsoftware.config.*;
-import org.dpsoftware.grabber.DbusScreenCast;
-import org.dpsoftware.grabber.GStreamerGrabber;
-import org.dpsoftware.grabber.GrabberSingleton;
-import org.dpsoftware.grabber.ImageProcessor;
+import org.dpsoftware.grabber.*;
+import org.dpsoftware.gui.GuiManager;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.LabelKey;
 import org.dpsoftware.gui.elements.DisplayInfo;
@@ -76,6 +73,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 @Slf4j
 public class PipelineManager {
+
+    private static final boolean WAYLAND_SESSION = NativeExecutor.isWayland();
 
     public ScheduledExecutorService scheduledExecutorService;
     UpgradeManager upgradeManager = new UpgradeManager();
@@ -343,34 +342,26 @@ public class PipelineManager {
     }
 
     /**
-     * Message offered to the queue is sent to the LED strip, if multi screen single instance, is sent via TCP Socket to the main instance
-     * EMA and white balance run on full-precision values, converting to 8-bit only before serialization or offering to the queue.
+     * Applies EMA and color temperature before publishing the primary strip and any
+     * full precision satellite samples. Retains the samples locally when Wayland may
+     * replay the frame. Shared strips are assembled by the main instance.
      *
      * @param ledsFloat color floats [0..255] to be sent to the LED strip
      */
-    public static void offerToTheQueue(org.dpsoftware.grabber.ColorFloat[] ledsFloat) {
+    public static void offerToTheQueue(ColorFloat[] ledsFloat) {
         ImageProcessor.exponentialMovingAverage(ledsFloat);
         ImageProcessor.adjustStripWhiteBalance(ledsFloat);
-        // Convert to 8-bit only here, final quantization point
-        Color[] leds = new Color[ledsFloat.length];
-        for (int i = 0; i < ledsFloat.length; i++) {
-            leds[i] = ledsFloat[i].toColor();
-        }
+        MainSingleton main = MainSingleton.getInstance();
+        Configuration config = main.config;
         if (CommonUtility.isSingleDeviceMultiScreen()) {
-            if (NetworkSingleton.getInstance().msgClient == null) {
-                NetworkSingleton.getInstance().msgClient = new MessageClient();
-            }
-            if (!NetworkSingleton.getInstance().msgClient.startConnection(Constants.MSG_SERVER_HOST, Constants.MSG_SERVER_PORT)) {
+            MessageClient client = NetworkSingleton.getInstance().msgClient;
+            if (!client.startConnection(Constants.MSG_SERVER_HOST, Constants.MSG_SERVER_PORT)) {
                 return;
             }
-            StringBuilder sb = new StringBuilder();
-            sb.append(MainSingleton.getInstance().whoAmI).append(",");
-            for (Color color : leds) {
-                sb.append(color.getRGB()).append(",");
-            }
-            NetworkSingleton.getInstance().msgClient.sendMessage(sb.toString());
+            client.sendMessage(MessageClient.encodeFrame(main.whoAmI, ledsFloat, config));
         } else {
-            MainSingleton.getInstance().offerLatestFrame(leds);
+            boolean retainForReplay = WAYLAND_SESSION && !main.isHeadlessMode();
+            main.offerLatestFrame(MainSingleton.LedFrame.fromCapture(ledsFloat, config, retainForReplay));
         }
     }
 
@@ -389,33 +380,34 @@ public class PipelineManager {
     }
 
     /**
-     * Callback used to restart the capture pipeline. It acceps a method as input.
+     * Queue a capture restart with an optional action before capture stops.
      *
-     * @param commandBefore callback to execute before the restart process
+     * @param commandBefore action to run before stopping capture, or {@code null}
      */
     public static void restartCapture(Runnable commandBefore) {
         restartCapture(commandBefore, null, false);
     }
 
     /**
-     * Callback used to restart the capture pipeline. It acceps a method as input.
+     * Queue a capture restart with optional actions before stopping and resuming capture.
      *
-     * @param commandBefore callback to execute before the restart process
-     * @param commandAfter  callback to execute after the restart process
+     * @param commandBefore action to run before stopping capture, or {@code null}
+     * @param commandAfter  action to run after the delay and before refreshing the LED state, or {@code null}
      */
     public static void restartCapture(Runnable commandBefore, Runnable commandAfter) {
         restartCapture(commandBefore, commandAfter, false);
     }
 
     /**
-     * Callback used to restart the capture pipeline. It acceps a method as input.
+     * Queue the stop operation on the JavaFX thread or the headless worker.
+     * After the restart delay, refresh the LED state and resume capture.
      *
-     * @param commandBefore callback to execute before the restart process
-     * @param commandAfter  callback to execute after the restart process
-     * @param pipelineOnly if true, restarts the capturing pipeline but does not send the STOP signal to the firmware
+     * @param commandBefore action to run before stopping capture, or {@code null}
+     * @param commandAfter  action to run after the delay and before refreshing the LED state, or {@code null}
+     * @param pipelineOnly  whether to stop only the pipeline and omit the firmware STOP command
      */
     public static void restartCapture(Runnable commandBefore, Runnable commandAfter, boolean pipelineOnly) {
-        Platform.runLater(() -> {
+        GuiManager.runLater(() -> {
             if (commandBefore != null) commandBefore.run();
             if (pipelineOnly) {
                 MainSingleton.getInstance().guiManager.stopPipeline();
@@ -431,7 +423,7 @@ public class PipelineManager {
     }
 
     /**
-     * Refresh LED-related runtime caches before the capture pipeline starts again.
+     * Refreshes the capture layout and clears pending frames, Wayland replays and smoothing history.
      */
     public static void refreshCaptureLedState() {
         Configuration config = MainSingleton.getInstance().config;
@@ -445,9 +437,7 @@ public class PipelineManager {
         LinkedHashMap<Integer, LEDCoordinate> ledMatrix = config.getLedMatrixInUse(config.getDefaultLedMatrix());
         GrabberSingleton.getInstance().ledMatrix = ledMatrix;
         GStreamerGrabber.ledMatrix = ledMatrix;
-        if (MainSingleton.getInstance().sharedQueue != null) {
-            MainSingleton.getInstance().sharedQueue.clear();
-        }
+        MainSingleton.getInstance().clearFrames();
         ImageProcessor.resetPreviousColors();
     }
 

@@ -25,14 +25,18 @@ import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Enums;
+import org.dpsoftware.grabber.ColorFloat;
+import org.dpsoftware.gui.elements.Satellite;
 import org.junit.jupiter.api.Test;
 
 import java.awt.*;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.*;
 
 class NetworkSingletonOrderArrayTest {
 
@@ -53,6 +57,54 @@ class NetworkSingletonOrderArrayTest {
         matrices.put(Enums.AspectRatio.FULLSCREEN.getBaseI18n(), matrix);
         config.setLedMatrix(matrices);
         return config;
+    }
+
+    /**
+     * Checks local monitor transport, per-monitor rounding, synchronized sample ordering
+     * and ownership when one monitor submits the next frame before consumption.
+     */
+    @Test
+    void sharedStripKeepsFloatSamplesInSyncWithPrimaryColors() {
+        MainSingleton main = new MainSingleton();
+        main.sharedQueue = new LinkedBlockingQueue<>(1);
+        main.config = config("0%", 0, 1, new ZoneCount(Enums.PossibleZones.RIGHT, 1),
+                new ZoneCount(Enums.PossibleZones.TOP, 1));
+        main.config.setMultiMonitor(2);
+        main.config.setMultiScreenSingleDevice(true);
+        main.config.setWirelessStream(true);
+        main.config.setFullFirmware(true);
+        main.config.setDithering(true);
+        main.config.getSatellites().put("test", new Satellite());
+        Configuration second = config("0%", 1, 0, new ZoneCount(Enums.PossibleZones.LEFT, 1),
+                new ZoneCount(Enums.PossibleZones.TOP, 1));
+        second.setWirelessStream(true);
+        ColorFloat a = new ColorFloat(0.39f, 0, 0);
+        ColorFloat b = new ColorFloat(0, 0.62f, 0);
+        ColorFloat c = new ColorFloat(0, 0, 0.51f);
+        ColorFloat d = new ColorFloat(0.1f, 0.2f, 0.3f);
+        MessageServer server = spy(new MessageServer());
+        doNothing().when(server).initNumLed();
+        server.setMonitorConfig1(main.config);
+        server.setMonitorConfig2(second);
+        server.setFirstDisplayLedNum(2);
+        server.setSecondDisplayLedNum(2);
+        server.setLeds(new Color[4]);
+        var network = new NetworkSingleton();
+        network.messageServer = server;
+        try (var singleton = mockStatic(MainSingleton.class);
+             var networks = mockStatic(NetworkSingleton.class)) {
+            singleton.when(MainSingleton::getInstance).thenReturn(main);
+            networks.when(NetworkSingleton::getInstance).thenReturn(network);
+            server.collectAndSendData(MessageClient.encodeFrame(1, new ColorFloat[]{a, b}, main.config));
+            assertTrue(main.sharedQueue.isEmpty());
+            server.collectAndSendData(MessageClient.encodeFrame(2, new ColorFloat[]{c, d}, second));
+            server.collectAndSendData(MessageClient.encodeFrame(1, new ColorFloat[]{d, d}, main.config));
+            var original = main.sharedQueue.remove();
+            var ordered = network.orderFrame(original);
+            assertArrayEquals(new ColorFloat[]{a, b, c, d}, original.satelliteSource());
+            assertArrayEquals(new ColorFloat[]{a, b, d, c}, ordered.satelliteSource());
+            assertArrayEquals(new Color[]{a.toDitheredColor(0), b.toDitheredColor(1), d.toColor(), c.toColor()}, ordered.colors());
+        }
     }
 
     @Test
