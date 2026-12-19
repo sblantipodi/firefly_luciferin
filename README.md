@@ -194,8 +194,9 @@ Control your lighting through Alexa, Google Home, Apple Home, Smarthings and oth
 
 [**Luciferin’s rendering
 pipeline**](https://github.com/sblantipodi/firefly_luciferin/wiki/Color-Grading-(Hue-Saturation-and-Lightness-tuning))
-is built for precision, visual fidelity, and **full HDR support**. Floating-point processing delivers smoother
-gradients, minimizes rounding artifacts, and keeps color transformations consistent from capture to LED.
+is built for precision, visual fidelity, and **full HDR support**. Luciferin combines floating-point processing, spatial
+dithering, and other custom techniques to smooth gradients, reduce rounding artifacts, and preserve color fidelity from
+screen capture to LED output.
 
 Once colors are computed, **GlowStream**, Luciferin's streaming protocol, carries them to your LEDs as fast as possible,
 keeping **latency low**, **frame pacing steady**, and **frame rates high**.
