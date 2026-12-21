@@ -64,6 +64,7 @@ jobs:
         run: |
           mv Firef*.exe FireflyLuciferinSetup.exe;
         shell: bash
+
       - name: Upload unsigned artifact
         id: upload-unsigned-artifact
         uses: actions/upload-artifact@v7
