@@ -1,0 +1,86 @@
+name: Test Release Signing
+on:
+  push:
+    branches:
+      - '*'
+      - '!master'
+  workflow_dispatch:
+
+jobs:
+  windows_release_signing_test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+      - name: Set env
+        run: echo "RELEASE_VERSION=${GITHUB_REF#refs/*/}" >> $GITHUB_ENV
+        shell: bash
+      - name: Release version
+        run: |
+          echo $RELEASE_VERSION
+          echo ${{ env.RELEASE_VERSION }}
+        shell: bash
+      - name: Set up Temurin JDK 27
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '27'
+          architecture: x64
+      - name: Install submodules
+        run: |
+          git submodule update --init
+        shell: bash
+      - id: get-id
+        run: |
+          idBeta=0.0.${{github.run_number}}
+          echo "idBeta=$idBeta" >> $GITHUB_OUTPUT
+          id=$(mvn org.apache.maven.plugins:maven-help-plugin:3.1.0:evaluate -Dexpression=project.version -q -DforceStdout)
+          echo "id=$id" >> $GITHUB_OUTPUT
+        shell: bash
+      - name: Publish package
+        run: |
+          mvn -B package
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+      - name: Add msbuild to PATH
+        uses: microsoft/setup-msbuild@v3
+      - name: Install WiX 7.0.1
+        run: |
+          dotnet tool install --global wix --version 7.0.1;
+          wix eula accept wix7;
+          wix extension add -g WixToolset.Util.wixext/7.0.1;
+          wix extension add -g WixToolset.UI.wixext/7.0.1;
+        shell: pwsh
+      - name: Java 14 Package API, create EXE binary
+        run: |
+          rm -rf target/fireflyluciferin-${{steps.get-id.outputs.id}}.jar;
+          echo ${{github.run_number}}
+          jpackage -i target --type exe --resource-dir build_tools/wix --main-class org.dpsoftware.JavaFXStarter --main-jar FireflyLuciferin-jar-with-dependencies.jar --icon data/img/java_fast_screen_capture_logo.ico --win-menu --win-menu-group Luciferin --copyright "Davide Perini" --name "Firefly Luciferin"  --vendor DPsoftware --win-dir-chooser --win-shortcut --win-per-user-install --win-upgrade-uuid 33c82dc4-e0e0-11ea-87d0-0242ac130003 --app-version "0.0.${{github.run_number}}" --win-shortcut --win-shortcut-prompt --java-options "-XX:+UseG1GC -XX:+UseStringDeduplication -Xms64m -Xmx1024m --add-modules=jdk.incubator.vector --enable-native-access=org.dpsoftware --enable-native-access=ALL-UNNAMED --enable-native-access=com.sun.jna --enable-native-access=javafx.graphics --enable-native-access=javafx.web --enable-native-access=com.fazecast.jSerialComm"
+        shell: bash
+      - name: Rename EXE binary
+        run: |
+          mv Firef*.exe FireflyLuciferinSetup.exe;
+        shell: bash
+      - name: Upload unsigned artifact
+        id: upload-unsigned-artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: FireflyLuciferinSetup_${{steps.get-id.outputs.id}}_RELEASE_TEST_unsigned.exe
+          path: FireflyLuciferinSetup.exe
+      - name: Sign artifact with SignPath (release-signing)
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+          organization-id: 'f43ee680-693f-4ee2-8e32-773f8ac0034f'
+          project-slug: 'firefly_luciferin'
+          signing-policy-slug: 'release-signing'
+          github-artifact-id: '${{ steps.upload-unsigned-artifact.outputs.artifact-id }}'
+          wait-for-completion: true
+          output-artifact-directory: 'signed-artifact'
+      - name: Creating artifact from BIN file
+        uses: actions/upload-artifact@v7
+        with:
+          name: FireflyLuciferinSetup_${{steps.get-id.outputs.id}}_RELEASE_TEST.exe
+          path: signed-artifact/FireflyLuciferinSetup.exe
