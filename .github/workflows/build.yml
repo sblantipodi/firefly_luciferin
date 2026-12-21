@@ -74,9 +74,9 @@ jobs:
         uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
-          organization-id: '29fcdea5-26cd-49d3-9637-a376835b2f94'
-          project-slug: 'Firefly_Luciferin'
-          signing-policy-slug: 'Firefly_Luciferin_Signing_Policy'
+          organization-id: 'f43ee680-693f-4ee2-8e32-773f8ac0034f'
+          project-slug: 'firefly_luciferin'
+          signing-policy-slug: 'test-signing'
           github-artifact-id: '${{ steps.upload-unsigned-artifact.outputs.artifact-id }}'
           wait-for-completion: true
           output-artifact-directory: 'signed-artifact'
