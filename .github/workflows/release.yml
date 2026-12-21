@@ -116,12 +116,31 @@ jobs:
           rm -rf target/fireflyluciferin-${{steps.get-id.outputs.id}}.jar;
           jpackage -i target --type exe --resource-dir build_tools/wix --main-class org.dpsoftware.JavaFXStarter --main-jar FireflyLuciferin-jar-with-dependencies.jar --icon data/img/java_fast_screen_capture_logo.ico --win-menu --win-menu-group Luciferin --copyright "Davide Perini" --name "Firefly Luciferin"  --vendor DPsoftware --win-dir-chooser --win-shortcut --win-per-user-install --win-upgrade-uuid 33c82dc4-e0e0-11ea-87d0-0242ac130003 --app-version "${{steps.get-id.outputs.id}}" --win-shortcut --win-shortcut-prompt --java-options "-XX:+UseG1GC -XX:+UseStringDeduplication -Xms64m -Xmx1024m --add-modules=jdk.incubator.vector --enable-native-access=org.dpsoftware --enable-native-access=ALL-UNNAMED --enable-native-access=com.sun.jna --enable-native-access=javafx.graphics --enable-native-access=javafx.web --enable-native-access=com.fazecast.jSerialComm"
         shell: bash
+      - name: Rename EXE binary
+        run: |
+          mv Firef*.exe FireflyLuciferinSetup.exe;
+        shell: bash
+      - name: Upload unsigned artifact
+        id: upload-unsigned-artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: FireflyLuciferinSetup_${{steps.get-id.outputs.id}}_unsigned.exe
+          path: FireflyLuciferinSetup.exe
+      - name: Sign artifact with SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+          organization-id: 'f43ee680-693f-4ee2-8e32-773f8ac0034f'
+          project-slug: 'firefly_luciferin'
+          signing-policy-slug: 'release-signing'
+          github-artifact-id: '${{ steps.upload-unsigned-artifact.outputs.artifact-id }}'
+          wait-for-completion: true
+          output-artifact-directory: 'signed-artifact'
       - name: Adding asset to the release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mv Firef*.exe FireflyLuciferinSetup.exe;
-          gh release upload "${{ env.RELEASE_VERSION }}" FireflyLuciferinSetup.exe
+          gh release upload "${{ env.RELEASE_VERSION }}" signed-artifact/FireflyLuciferinSetup.exe
         shell: bash
 
   linux_build_parallel:
