@@ -62,6 +62,7 @@ public class StorageManager {
 
     private static final Duration STALE_RESTART_LOCK_AGE = Duration.ofMinutes(5);
     private static final Object CONFIG_WRITE_LOCK = new Object();
+    private static final String SCREEN_CAST_RESTORE_TOKEN = "screenCastRestoreToken";
     private final ObjectMapper mapper;
     private final String path;
 
@@ -221,6 +222,23 @@ public class StorageManager {
         synchronized (CONFIG_WRITE_LOCK) {
             updateConfigFile(configFilename(null), config -> {
                 config.put("cubeLut", cubeLut);
+                return true;
+            });
+        }
+    }
+
+    /**
+     * Replace only the portal token in the profile that requested the stream.
+     * Preserve pending AUTO selection and unrelated settings saved during the chooser.
+     *
+     * @param profile profile at the start of the portal request, or null for the instance default
+     * @param token replacement restore token returned by the portal
+     * @throws IOException if the profile cannot be read or replaced
+     */
+    public void writeScreenCastRestoreToken(String profile, String token) throws IOException {
+        synchronized (CONFIG_WRITE_LOCK) {
+            updateConfigFile(configFilename(null, profile), config -> {
+                config.put(SCREEN_CAST_RESTORE_TOKEN, token);
                 return true;
             });
         }

@@ -103,6 +103,7 @@ class AutomaticCaptureRecoveryTest {
         main.whoAmI = 2;
         main.profileArg = "Cinema";
         main.headlessMode = true;
+        main.RUNNING = true;
         main.config = new Configuration();
         main.config.setCaptureMethod(method);
         Path profile = directory.resolve("2_Cinema.yaml");
@@ -258,6 +259,7 @@ class AutomaticCaptureRecoveryTest {
     void watchdogStopsFrameGenerationBeforeReplayingTheExistingPipeline() throws Exception {
         MainSingleton main = new MainSingleton();
         main.headlessMode = true;
+        main.RUNNING = true;
         GrabberSingleton state = new GrabberSingleton();
         Pipeline pipeline = mock(Pipeline.class);
         state.pipe = pipeline;
@@ -287,6 +289,7 @@ class AutomaticCaptureRecoveryTest {
     void qualityChangeRebuildsUsbSourceWithCurrentCaps(Configuration.CaptureMethod method, boolean disposed) {
         MainSingleton main = new MainSingleton();
         main.headlessMode = true;
+        main.RUNNING = true;
         main.config = new Configuration();
         main.config.setCaptureMethod(method.name());
         main.config.setScreenResX(3840);

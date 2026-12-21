@@ -41,12 +41,40 @@ import java.util.Map;
 @DBusInterfaceName(value = "org.freedesktop.portal.ScreenCast")
 public interface DbusScreenCast extends DBusInterface {
 
-    void CreateSession(Map<String, Variant<?>> options);
+    /**
+     * Requests a new screencast session.
+     *
+     * @param options request and session tokens
+     * @return the request path for the asynchronous response
+     */
+    DBusPath CreateSession(Map<String, Variant<?>> options);
 
-    void SelectSources(DBusPath sessionHandle, Map<String, Variant<?>> options);
+    /**
+     * Configures capture sources for the session.
+     *
+     * @param sessionHandle portal session path
+     * @param options source and persistence options
+     * @return the request path for the asynchronous response
+     */
+    DBusPath SelectSources(DBusPath sessionHandle, Map<String, Variant<?>> options);
 
+    /**
+     * Starts the screencast and prompts the user when required.
+     *
+     * @param sessionHandle portal session path
+     * @param parentWindow exported window handle, or an empty string
+     * @param options portal request options
+     * @return the request path for the asynchronous response
+     */
     DBusPath Start(DBusPath sessionHandle, String parentWindow, Map<String, Variant<?>> options);
 
+    /**
+     * Opens the PipeWire remote for an authorized screencast.
+     *
+     * @param sessionHandle portal session path
+     * @param options additional portal options
+     * @return the file descriptor used by the PipeWire source
+     */
     FileDescriptor OpenPipeWireRemote(DBusPath sessionHandle, Map<String, Variant<?>> options);
 
 }

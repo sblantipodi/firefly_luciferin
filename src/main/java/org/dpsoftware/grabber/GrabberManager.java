@@ -49,6 +49,7 @@ import java.awt.*;
 import java.io.IOException;
 import java.util.*;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -68,10 +69,14 @@ public class GrabberManager {
     private boolean linuxPingUnavailable = false;
     private String linuxPipelineParams;
     private int usbResamplingFactor; // Zero for display capture.
-    private PipelineManager.XdgStreamDetails xdgStreamDetails;
-    private static final long CAPTURE_PROBE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(10);
+    private static final int WAYLAND_REFRESH_AFTER_RESTARTS = Constants.MAX_PIPELINE_RESTARTS / 2;
+    private final AtomicReference<WaylandPortal> waylandSession = new AtomicReference<>();
+    private volatile long captureGeneration;
+    private volatile long cancelledGeneration = -1;
+    private static final long CAPTURE_START_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(10);
     private CaptureMethodSelection captureSelection;
-    private long captureProbeStarted;
+    private long playbackStarted;
+    private long playbackGeneration;
     private long captureRetryAfter;
     private String probeUnavailableSource;
     private ScheduledExecutorService linuxCaptureExecutor;
@@ -150,25 +155,51 @@ public class GrabberManager {
     }
 
     /**
-     * Check capture progress and source availability, then start or restart the pipeline when needed.
+     * Check capture progress and source availability. Discard revoked Wayland sessions
+     * before probing or restarting a backend, including after a desktop resume.
      *
      * @param main current application state and capture configuration
      * @param failures consecutive watchdog failures for the active capture settings
      * @param pipelineRetry number of watchdog ticks without produced frames
      * @param missingSource last unavailable source, used to avoid repeated alerts
      * @param missingSourceTicks watchdog ticks while the source is unavailable
+     * @throws CancellationException if the current portal request was cancelled
+     * @throws IllegalStateException if the stream or pipeline could not be opened
      */
     void checkCapturePipeline(MainSingleton main, CaptureFailures failures, AtomicInteger pipelineRetry,
                               AtomicReference<String> missingSource, AtomicInteger missingSourceTicks) {
+        if (cancelledGeneration == captureGeneration) {
+            return;
+        }
+        WaylandPortal session = waylandSession.get();
+        if (session != null && !session.isValid()) {
+            log.info("Wayland session ended, releasing the previous stream");
+            releaseWaylandStream();
+            failures.reset();
+            pipelineRetry.set(0);
+        }
         if (captureSelection != null) {
+            // A stopped AUTO probe must retry the same candidate, even after an immediate Start.
+            if (playbackStarted != 0 && playbackGeneration != captureGeneration) {
+                releaseCapturePipeline();
+            }
             probeCaptureMethod(main);
             return;
         }
         if (!ManagerSingleton.getInstance().pipelineStopping && main.RUNNING && main.FPS_PRODUCER_COUNTER == 0) {
-            pipelineRetry.getAndIncrement();
-            boolean pipeNull = GrabberSingleton.getInstance().pipe == null;
-            boolean notPlaying = !pipeNull && !GrabberSingleton.getInstance().pipe.isPlaying();
-            boolean tooManyRetries = pipelineRetry.get() >= 2;
+            Pipeline pipeline = GrabberSingleton.getInstance().pipe;
+            boolean pipeNull = pipeline == null;
+            boolean notPlaying = false;
+            if (!pipeNull) {
+                State[] states = pipelineStates(pipeline);
+                // Allow asynchronous preroll the same time as an AUTO probe, even after a slow chooser.
+                if (states[1] == State.PLAYING && playbackStarted != 0
+                        && System.nanoTime() - playbackStarted < CAPTURE_START_TIMEOUT_NANOS) {
+                    return;
+                }
+                notPlaying = states[0] != State.PLAYING && states[1] != State.PLAYING;
+            }
+            boolean tooManyRetries = pipelineRetry.incrementAndGet() >= 2;
             log.debug("Watchdog tick #{}: pipeNull={}, notPlaying={}, tooManyRetries={}", pipelineRetry.get(), pipeNull, notPlaying, tooManyRetries);
             if (pipeNull || notPlaying || tooManyRetries) {
                 // Device discovery can be slow: retry every three seconds while the source is missing.
@@ -200,6 +231,7 @@ public class GrabberManager {
                 }
                 restartCapturePipeline(main, failures,
                         pipeNull ? "pipeNull" : (notPlaying ? "notPlaying" : "tooManyRetries"));
+                pipelineRetry.set(0);
             }
         } else {
             pipelineRetry.set(0);
@@ -213,10 +245,11 @@ public class GrabberManager {
     }
 
     /**
-     * Cancel the capture task, close the Linux executor owned by this manager,
-     * and stop the current grabber's interpolation worker.
+     * Cancel capture and any pending portal request, close the Linux executor
+     * and the owned Wayland session, and stop the interpolation worker.
      */
     public void shutdownCaptureScheduler() {
+        cancelPendingWaylandRequest();
         if (captureTask != null) {
             captureTask.cancel(false);
             captureTask = null;
@@ -226,7 +259,102 @@ public class GrabberManager {
             linuxCaptureExecutor = null;
         }
         stopFrameGeneration();
+        closeWaylandSession();
         GrabberSingleton.getInstance().unavailableCaptureSource = null;
+    }
+
+    /** Invalidate pending requests and any pipeline still being built, including across a rapid Stop/Start. */
+    public synchronized void cancelPendingWaylandRequest() {
+        captureGeneration++;
+    }
+
+    /** Serialize Stop with the final permission check and play, keeping the authorized stream reusable. */
+    public synchronized void stopCapture() {
+        cancelPendingWaylandRequest();
+        // The controller owns any partially built bin and will discard it before play.
+        if (playbackStarted == 0) {
+            return;
+        }
+        Pipeline pipeline = GrabberSingleton.getInstance().pipe;
+        if (pipeline != null) {
+            pipeline.stop();
+        }
+        stopFrameGeneration();
+    }
+
+    /** Release the old pipeline before closing the session that owns its descriptor. */
+    private void releaseWaylandStream() {
+        try {
+            releaseCapturePipeline();
+        } finally {
+            closeWaylandSession();
+        }
+    }
+
+    /** Drop both cached pipeline parameters and their underlying portal connection. */
+    private void closeWaylandSession() {
+        WaylandPortal session = waylandSession.getAndSet(null);
+        if (session != null) {
+            linuxPipelineParams = null;
+            session.close();
+        }
+    }
+
+    /**
+     * Reuse the authorized stream across probes. A cancelled chooser stops the current
+     * capture attempt without advancing automatic selection or changing the profile.
+     *
+     * @param main active application state
+     * @param generation capture attempt that requested the stream
+     * @return the stream belonging to this capture attempt
+     * @throws CancellationException if the chooser was dismissed or capture stopped
+     * @throws WaylandPortal.Failure if the portal could not supply a stream
+     */
+    private PipelineManager.XdgStreamDetails waylandStream(MainSingleton main, long generation) {
+        WaylandPortal session = waylandSession.get();
+        if (session != null) {
+            return session.getDetails();
+        }
+        try {
+            session = WaylandPortal.open(main, () -> captureStopped(main, generation));
+        } catch (CancellationException e) {
+            if (!captureStopped(main, generation)) {
+                cancelledGeneration = generation;
+                GuiManager.runLater(() -> {
+                    if (generation == captureGeneration && main.RUNNING && main.guiManager != null) {
+                        main.guiManager.stopCapturingThreads(true);
+                    }
+                });
+            }
+            throw e;
+        }
+        waylandSession.set(session);
+        if (captureStopped(main, generation)) {
+            if (waylandSession.compareAndSet(session, null)) {
+                session.close();
+            }
+            throw new CancellationException("Wayland capture stopped");
+        }
+        // A slow chooser can leave many fixed-rate ticks queued before the first frame.
+        captureRetryAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+        return session.getDetails();
+    }
+
+    private boolean captureStopped(MainSingleton main, long generation) {
+        return generation != captureGeneration || !main.RUNNING || ManagerSingleton.getInstance().pipelineStopping
+                || Thread.currentThread().isInterrupted();
+    }
+
+    /** Keep portal calls and pipeline construction outside the lock so Stop can cancel them immediately. */
+    private synchronized StateChangeReturn playCapturePipeline(MainSingleton main, long generation) {
+        if (captureStopped(main, generation)) {
+            releaseCapturePipeline();
+            throw new CancellationException("Capture stopped before playback");
+        }
+        StateChangeReturn result = GrabberSingleton.getInstance().pipe.play();
+        playbackStarted = System.nanoTime();
+        playbackGeneration = generation;
+        return result;
     }
 
     /**
@@ -239,13 +367,21 @@ public class GrabberManager {
     }
 
     /**
-     * Start capture with a new video sink or restart the existing pipeline and its sink.
+     * Start or restart the pipeline. Renew a stalled PipeWire stream once before
+     * falling back, without charging permission failures to the selected backend.
      *
      * @param main current application state and capture configuration
      * @param failures consecutive watchdog failures for the active capture settings
      * @param reason watchdog condition that triggered the restart
+     * @throws CancellationException if capture was cancelled
+     * @throws IllegalStateException if the portal or pipeline cannot be started
      */
     void restartCapturePipeline(MainSingleton main, CaptureFailures failures, String reason) {
+        long generation = captureGeneration;
+        if (waylandSession.get() != null && failures.shouldRenewStream(main.profileArg, main.config.getCaptureMethod())) {
+            log.info("Renewing stalled Wayland stream before capture fallback");
+            releaseWaylandStream();
+        }
         // USB input caps are fixed in the source bin. Updating the appsink alone would upscale the old frames.
         if (GrabberSingleton.getInstance().pipe != null && usbResamplingFactor != 0
                 && usbResamplingFactor != main.getConfig().getResamplingFactor()) {
@@ -267,16 +403,20 @@ public class GrabberManager {
             String profile = main.profileArg;
             String method = main.getConfig().getCaptureMethod();
             try {
-                startPipeline(main);
+                startPipeline(main, generation);
                 attachVideoSink();
+            } catch (CancellationException | WaylandPortal.Failure e) {
+                throw e;
             } catch (RuntimeException failure) {
                 linuxPipelineParams = null;
-                if (main.RUNNING && !ManagerSingleton.getInstance().pipelineStopping && failures.reachedLimit(profile, method)) {
+                if (!captureStopped(main, generation) && failures.reachedLimit(profile, method)) {
                     restartWithCompatibleCapture(main, profile, method, false);
                 }
                 throw failure;
             }
-            failures.reset();
+            if (waylandSession.get() == null) {
+                failures.reset();
+            }
         }
         if (!main.isHeadlessMode()) {
             JFrame f = new JFrame(Constants.SCREEN_GRABBER);
@@ -286,10 +426,10 @@ public class GrabberManager {
             f.add(panel);
             f.pack();
             f.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-            GrabberSingleton.getInstance().pipe.play();
+            playCapturePipeline(main, generation);
             f.setVisible(false);
         } else {
-            GrabberSingleton.getInstance().pipe.play();
+            playCapturePipeline(main, generation);
         }
     }
 
@@ -328,15 +468,19 @@ public class GrabberManager {
 
     /**
      * Try the configured backends until a real video frame reaches the appsink.
+     * Portal failures do not indicate that a backend is incompatible.
      *
      * @param main current application state and capture configuration
+     * @throws CancellationException if the portal request was cancelled
+     * @throws WaylandPortal.Failure if the portal is unavailable
      */
     private void probeCaptureMethod(MainSingleton main) {
+        long generation = captureGeneration;
         if (!main.RUNNING || ManagerSingleton.getInstance().pipelineStopping) {
             return;
         }
         try {
-            if (captureProbeStarted == 0) {
+            if (playbackStarted == 0) {
                 main.getConfig().setCaptureMethod(captureSelection.current().name());
                 linuxPipelineParams = null;
                 String unavailableSource = getUnavailableCaptureSource();
@@ -350,24 +494,29 @@ public class GrabberManager {
                 }
                 probeUnavailableSource = null;
                 log.info("Trying capture method {}", captureSelection.current());
-                startPipeline(main);
+                startPipeline(main, generation);
                 captureProbeFailed.set(false);
                 GrabberSingleton.getInstance().pipe.getBus().connect((Bus.ERROR) (_, code, message) -> {
                     log.warn("Capture probe failed: {} ({})", message, code);
                     captureProbeFailed.set(true);
                 });
                 attachVideoSink();
-                if (GrabberSingleton.getInstance().pipe.play() == StateChangeReturn.FAILURE) {
+                if (playCapturePipeline(main, generation) == StateChangeReturn.FAILURE) {
                     throw new IllegalStateException("GStreamer could not start the capture pipeline");
                 }
-                captureProbeStarted = System.nanoTime();
             } else if (vc != null && vc.isFrameReceived()) {
                 finishCaptureSelection(main, false);
             } else if (captureProbeFailed.get()
-                    || System.nanoTime() - captureProbeStarted >= CAPTURE_PROBE_TIMEOUT_NANOS) {
+                    || System.nanoTime() - playbackStarted >= CAPTURE_START_TIMEOUT_NANOS) {
                 failCaptureProbe(main);
             }
+        } catch (CancellationException | WaylandPortal.Failure e) {
+            throw e;
         } catch (RuntimeException e) {
+            if (captureStopped(main, generation)) {
+                releaseCapturePipeline();
+                throw new CancellationException("Capture stopped during automatic selection");
+            }
             if (e instanceof PipelineManager.MissingCaptureElementException missing) {
                 log.warn("Capture method {} unavailable: missing GStreamer element {}",
                         main.getConfig().getCaptureMethod(), missing.getElement());
@@ -392,7 +541,7 @@ public class GrabberManager {
     }
 
     /**
-     * Keep the periodic capture task alive even when startup or cleanup fails.
+     * Keep the periodic capture task alive after errors, without retrying a cancelled chooser.
      *
      * @param task capture check to execute on this scheduler tick
      */
@@ -402,6 +551,8 @@ public class GrabberManager {
         }
         try {
             task.run();
+        } catch (CancellationException e) {
+            log.debug("Capture cancelled: {}", e.getMessage());
         } catch (RuntimeException e) {
             captureRetryAfter = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
             if (e instanceof PipelineManager.MissingCaptureElementException missing) {
@@ -421,8 +572,11 @@ public class GrabberManager {
      * Builds a new screen capture pipeline for the configured method and operating system.
      *
      * @param main current application state and capture configuration
+     * @param generation capture attempt to use throughout the portal handshake and construction
+     * @throws CancellationException if capture was cancelled during a portal request
+     * @throws IllegalStateException if a required source, stream or pipeline element is unavailable
      */
-    private void startPipeline(MainSingleton main) {
+    private void startPipeline(MainSingleton main, long generation) {
         Configuration config = main.getConfig();
         Configuration.CaptureMethod method = Configuration.CaptureMethod.valueOf(config.getCaptureMethod());
         usbResamplingFactor = method.isUsb() ? config.getResamplingFactor() : 0;
@@ -443,12 +597,7 @@ public class GrabberManager {
         } else if (NativeExecutor.isLinux()) {
             // USB descriptions already contain the selected resolution, framerate and OpenGL scaling.
             if (linuxPipelineParams == null || method.isUsb()) {
-                linuxPipelineParams = PipelineManager.getLinuxPipelineParams(() -> {
-                    if (xdgStreamDetails == null) {
-                        xdgStreamDetails = PipelineManager.getXdgStreamDetails();
-                    }
-                    return xdgStreamDetails;
-                });
+                linuxPipelineParams = PipelineManager.getLinuxPipelineParams(() -> waylandStream(main, generation));
             }
             String devPath = config.hasCaptureDevice() ? config.getCaptureDevice().getDevPath() : "";
             int keepAliveTime = Math.max(1, (1000 / GStreamerGrabber.getTargetFramerate()) / 2);
@@ -483,7 +632,6 @@ public class GrabberManager {
      */
     private void failCaptureProbe(MainSingleton main) {
         releaseCapturePipeline();
-        captureProbeStarted = 0;
         if (!captureSelection.advance()) {
             finishCaptureSelection(main, true);
         }
@@ -514,7 +662,8 @@ public class GrabberManager {
     /**
      * Stop and dispose the pipeline, bin and video sink before replacing a capture source.
      */
-    private void releaseCapturePipeline() {
+    private synchronized void releaseCapturePipeline() {
+        playbackStarted = 0;
         Pipeline pipeline = GrabberSingleton.getInstance().pipe;
         GrabberSingleton.getInstance().pipe = null;
         if (pipeline != null) {
@@ -545,12 +694,36 @@ public class GrabberManager {
         private String profile;
         private String method;
         private int count;
+        private boolean streamRenewed;
 
+        /**
+         * Allow one session renewal per failure sequence before falling back.
+         *
+         * @param profile active profile
+         * @param method current capture backend
+         * @return whether the current stalled stream should be replaced
+         */
+        private boolean shouldRenewStream(String profile, String method) {
+            if (streamRenewed || count < WAYLAND_REFRESH_AFTER_RESTARTS
+                    || !Objects.equals(this.profile, profile) || !Objects.equals(this.method, method)) {
+                return false;
+            }
+            streamRenewed = true;
+            return true;
+        }
+
+        /**
+         * Counts consecutive failures for the same capture settings.
+         *
+         * @param profile profile in use when capture started
+         * @param method failing capture backend
+         * @return whether the watchdog should apply the compatibility fallback
+         */
         boolean reachedLimit(String profile, String method) {
             if (!Objects.equals(this.profile, profile) || !Objects.equals(this.method, method)) {
                 this.profile = profile;
                 this.method = method;
-                count = 0;
+                reset();
             }
             if (++count < Constants.MAX_PIPELINE_RESTARTS) {
                 return false;
@@ -559,8 +732,10 @@ public class GrabberManager {
             return true;
         }
 
+        /** Clear both watchdog attempts and the single renewal allowance after recovery. */
         private void reset() {
             count = 0;
+            streamRenewed = false;
         }
     }
 
@@ -636,17 +811,28 @@ public class GrabberManager {
         return null;
     }
 
-    /**
-     * Old pipeline is not needed anymore, dispose the pipeline and all the related objects to free up system memory.
-     */
-    private void disposePipeline() {
-        if (GrabberSingleton.getInstance().pipe != null && !GrabberSingleton.getInstance().pipe.isPlaying() && !ManagerSingleton.getInstance().pipelineStarting) {
+    /** Read current and pending state without waiting for a source to produce its first frame. */
+    private static State[] pipelineStates(Pipeline pipeline) {
+        State[] states = new State[2];
+        pipeline.getState(0, states);
+        return states;
+    }
+
+    /** Release a stopped pipeline, leaving asynchronous transitions to PLAYING to the watchdog. */
+    private synchronized void disposePipeline() {
+        Pipeline pipeline = GrabberSingleton.getInstance().pipe;
+        if (pipeline == null || ManagerSingleton.getInstance().pipelineStarting) {
+            return;
+        }
+        State[] states = pipelineStates(pipeline);
+        if (states[0] != State.PLAYING && states[1] != State.PLAYING) {
+            playbackStarted = 0;
             stopFrameGeneration();
             log.info("Dispose pipeline: releasing bin and pipeline (this clears lastRgbBuffer)");
             Gst.invokeLater(bin::dispose);
             Gst.invokeLater(vc.videosink::dispose);
             Gst.invokeLater(vc.getElement()::dispose);
-            Gst.invokeLater(GrabberSingleton.getInstance().pipe::dispose);
+            Gst.invokeLater(pipeline::dispose);
             GStreamerGrabber.ledMatrix = null;
             bin = null;
             vc.videosink = null;

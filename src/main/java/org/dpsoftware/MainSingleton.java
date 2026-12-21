@@ -71,7 +71,7 @@ public class MainSingleton {
     // LED strip, monitor and microcontroller config
     public volatile Configuration config;
     // Start and Stop threads
-    public boolean RUNNING = false;
+    public volatile boolean RUNNING = false;
     @Getter(AccessLevel.NONE)
     private final Object frameQueueLock = new Object();
     // One pending frame; producers replace obsolete output via offerLatestFrame.
@@ -113,7 +113,7 @@ public class MainSingleton {
     public int supportedSpeciesLengthSimd = 0;
     public VectorSpecies<Integer> SPECIES;
     public boolean initialized = false;
-    public boolean waitingWaylandToken = false;
+    public volatile boolean waitingWaylandToken = false;
     public boolean cpuLatencyBenchRunning = false;
     public int cpuLatencyBench = 0;
     public boolean restartNeeded = false;
