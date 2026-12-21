@@ -46,7 +46,6 @@ import org.dpsoftware.config.Constants;
 import org.dpsoftware.gui.bindings.notify.LibNotify;
 import org.dpsoftware.gui.bindings.notify.WinNotify;
 import org.dpsoftware.gui.controllers.*;
-import org.dpsoftware.gui.tc.RleVisualMapHandler;
 import org.dpsoftware.gui.tc.TcInteractionHandler;
 import org.dpsoftware.gui.trayicon.TrayIconAwt;
 import org.dpsoftware.utilities.CommonUtility;
@@ -306,25 +305,34 @@ public class DialogManager {
     }
 
     /**
-     * Show color correction dialog
+     * Restores the Test Image on the JavaFX thread. Reuses its canvas and raises
+     * any existing diagnostic panel without interrupting the animation.
+     *
+     * @param event settings input event used to determine the owner on first creation
+     * @return the active Test Image with fresh editor controls and monitor bounds
+     */
+    static TestCanvas showTestCanvas(InputEvent event) {
+        GuiSingleton gui = GuiSingleton.getInstance();
+        TestCanvas canvas = gui.testCanvas;
+        if (canvas == null || canvas.getStage() == null || canvas.getCanvas() == null) {
+            canvas = new TestCanvas();
+            canvas.buildAndShowTestImage(event);
+            gui.testCanvas = canvas;
+        } else {
+            canvas.refreshExisting(new TcInteractionHandler(canvas), MainSingleton.getInstance().config);
+        }
+        return canvas;
+    }
+
+    /**
+     * Opens the Test Image and color dialog while keeping any active diagnostics visible.
      *
      * @param settingsController we need to manually inject dialog controller in the main controller
      * @param event              input event
      */
     public void showColorCorrectionDialog(SettingsController settingsController, InputEvent event) {
         Platform.runLater(() -> {
-            TestCanvas previous = GuiSingleton.getInstance().testCanvas;
-            TestCanvas testCanvas;
-            if (!GuiSingleton.getInstance().rleVisualMapVisible && previous != null && previous.getStage() != null && previous.getCanvas() != null) {
-                // Reuse the existing canvas/scene/stage to avoid repeatedly tearing down and re creating JavaFX scenes
-                // (which can orphan the NGCanvas in the render graph and exhaust the Prism texture pool).
-                testCanvas = previous;
-                previous.refreshExisting(new TcInteractionHandler(previous), new RleVisualMapHandler(previous), MainSingleton.getInstance().config);
-            } else {
-                testCanvas = new TestCanvas();
-                testCanvas.buildAndShowTestImage(event);
-                GuiSingleton.getInstance().testCanvas = testCanvas;
-            }
+            TestCanvas testCanvas = showTestCanvas(event);
             Platform.runLater(() -> {
                 // Reuse the existing dialog stage if it's still open, otherwise create a new one
                 Stage existingStage = GuiSingleton.getInstance().colorDialog;

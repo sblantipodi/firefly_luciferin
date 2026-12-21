@@ -45,8 +45,10 @@ import org.dpsoftware.gui.trayicon.TrayIconState;
 import org.dpsoftware.lut.CubeLutToneMap;
 import org.dpsoftware.managers.*;
 import org.dpsoftware.utilities.CaptureDeviceUtilities;
+import org.dpsoftware.utilities.ColorUtilities;
 import org.dpsoftware.utilities.CommonUtility;
 
+import java.awt.*;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.*;
@@ -54,6 +56,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -480,7 +483,7 @@ public class ConfigServer {
     }
 
     /**
-     * Handle GET /getConfig, serializing the saved configuration to JSON.
+     * Handles GET /getConfig, returning saved settings with the live dithering state.
      *
      * @param exchange the HTTP exchange containing the request and response
      * @throws IOException when the response cannot be written
@@ -497,7 +500,7 @@ public class ConfigServer {
     }
 
     /**
-     * Serialize the configuration to JSON, strip the heavy/not interesting fields, and write it as the HTTP response body.
+     * Serializes the web configuration with the live dithering state and active profile.
      *
      * @param exchange the HTTP exchange to send the response on
      * @param config   the configuration to serialize
@@ -505,6 +508,11 @@ public class ConfigServer {
      */
     private void sendConfiguration(HttpExchange exchange, Configuration config) throws IOException {
         ObjectNode configNode = ConfigurationPayload.toWebConfig(config);
+        MainSingleton main = MainSingleton.getInstance();
+        Configuration runningConfig = main.config;
+        if (runningConfig != null) {
+            configNode.put(WebFieldNames.DITHERING, runningConfig.isDithering());
+        }
         if (config.isFullFirmware()) {
             EyeCareOptions.firmwareLdrControls().ifPresent(controls -> {
                 configNode.put(WebFieldNames.ENABLE_LDR, controls.enabled());
@@ -514,7 +522,7 @@ public class ConfigServer {
             });
         }
         // Include the active non-default profile.
-        String profileArg = MainSingleton.getInstance().profileArg;
+        String profileArg = main.profileArg;
         if (profileArg != null && !profileArg.isEmpty()
                 && !LabelKey.DEFAULT.equals(profileArg)
                 && !CommonUtility.getWord(LabelKey.DEFAULT).equals(profileArg)) {
@@ -665,10 +673,9 @@ public class ConfigServer {
     }
 
     /**
-     * Handle GET /getFieldOptions, exposing the possible values for every configuration field backed by an enum.
-     * Read-only, the options are derived from the enums (single source of truth, no client-side duplication).
+     * Serves the choices, labels, and color correction slider metadata used to build the web settings form.
      *
-     * @param exchange the HTTP exchange containing the request and response
+     * @param exchange HTTP exchange used to send the read-only settings metadata
      * @throws IOException when the response cannot be written
      */
     private void handleGetFieldOptions(HttpExchange exchange) throws IOException {
@@ -680,6 +687,7 @@ public class ConfigServer {
             response.put("headlessMode", MainSingleton.getInstance().isHeadlessMode());
             response.set("smoothingPresets", CommonUtility.JSON_MAPPER.valueToTree(SmoothingOptions.presets()));
             response.set("bottomRowLayouts", CommonUtility.JSON_MAPPER.valueToTree(LedsConfigTabOptions.bottomRowLayouts()));
+            response.set(WebFieldNames.COLOR_CORRECTION, ColorCorrectionPayload.controls());
             Map<String, String> labels = FieldOptions.getFieldLabels();
             FieldOptions.applyToggleLedLabels(labels);
             response.set("labels", CommonUtility.JSON_MAPPER.valueToTree(labels));
@@ -767,10 +775,10 @@ public class ConfigServer {
     }
 
     /**
-     * Applies a select field change to the running configuration.
+     * Handles a live settings edit and returns color preview data for calibration requests.
      *
-     * @param exchange the HTTP exchange containing the request and response
-     * @throws IOException when the response cannot be written
+     * @param exchange HTTP exchange carrying the JSON edit and receiving its result
+     * @throws IOException when the request cannot be closed or the response cannot be written
      */
     private void handleComboChange(HttpExchange exchange) throws IOException {
         JsonNode payload;
@@ -780,24 +788,73 @@ public class ConfigServer {
             HttpResponses.sendText(exchange, HttpURLConnection.HTTP_BAD_REQUEST, "Invalid JSON payload");
             return;
         }
+        if (payload == null || !payload.isObject()) {
+            HttpResponses.sendText(exchange, HttpURLConnection.HTTP_BAD_REQUEST, "Expected a settings object");
+            return;
+        }
         String comboName = payload.has(WebFieldNames.COMBO_NAME) ? payload.get(WebFieldNames.COMBO_NAME).asText() : "";
         JsonNode valueNode = payload.has(WebFieldNames.VALUE) ? payload.get(WebFieldNames.VALUE) : null;
-        log.info("Web combo change: {} = {}", comboName, valueNode);
         try {
-            applyComboChange(comboName, valueNode);
-            HttpResponses.sendOk(exchange);
+            if (WebFieldNames.COLOR_CORRECTION.equals(comboName)) {
+                HttpResponses.sendJson(exchange, previewColorCorrection(valueNode));
+            } else {
+                log.info("Web combo change: {} = {}", comboName, valueNode);
+                applyComboChange(comboName, valueNode);
+                HttpResponses.sendOk(exchange);
+            }
         } catch (IllegalArgumentException e) {
             HttpResponses.sendText(exchange, HttpURLConnection.HTTP_BAD_REQUEST, e.getMessage());
         }
     }
 
     /**
-     * Apply a combo change to the running configuration on the JavaFX thread.
+     * Applies live calibration edits and computes the sample with the desktop correction pipeline.
      *
-     * @param comboName the name of the combo box that changed
-     * @param value     the newly selected value, as a JSON node (string or boolean)
+     * @param request JSON settings containing the preview hue in degrees and optional slider edits
+     * @return original RGB values, estimated LED channel values, swatch RGB values, and an RGBW mode flag
+     * @throws IllegalArgumentException if the request is invalid or the running configuration is unavailable
+     */
+    private Map<String, Object> previewColorCorrection(JsonNode request) {
+        if (request == null || !request.isObject()) {
+            throw new IllegalArgumentException("Expected calibration settings");
+        }
+        Color before = ColorCorrectionPayload.referenceColor(request.get("hue"));
+        synchronized (configSaveLock) {
+            Configuration config = MainSingleton.getInstance().config;
+            if (config == null) {
+                throw new IllegalArgumentException("Configuration not found");
+            }
+            ColorCorrectionPayload.apply(config, request.get("edits"));
+            Color adjusted = ImageProcessor.manageColors(before);
+            var after = ColorUtilities.calculateRgbMode(adjusted.getRed(), adjusted.getGreen(), adjusted.getBlue());
+            Color displayed = ColorUtilities.rgbPreview(after);
+            int mode = config.getColorMode();
+            return Map.of(
+                    "before", List.of(before.getRed(), before.getGreen(), before.getBlue()),
+                    "after", List.of(after.getRed(), after.getGreen(), after.getBlue(), after.getWhite()),
+                    "display", List.of(displayed.getRed(), displayed.getGreen(), displayed.getBlue()),
+                    "rgbw", mode >= 2 && mode <= 4);
+        }
+    }
+
+    /**
+     * Apply a web selection to the running configuration and schedule a capture restart
+     * when the selected setting requires one.
+     *
+     * @param comboName name of the setting that changed
+     * @param value     JSON value supplied by the web client
+     * @throws IllegalArgumentException if a required value is missing or invalid
      */
     private void applyComboChange(String comboName, JsonNode value) {
+        if (WebFieldNames.DITHERING.equals(comboName)) {
+            if (value == null || !value.isBoolean()) {
+                throw new IllegalArgumentException(WebFieldNames.DITHERING + " must be boolean");
+            }
+            synchronized (configSaveLock) {
+                MainSingleton.getInstance().config.setDithering(value.booleanValue());
+            }
+            return;
+        }
         if (WebFieldNames.ENABLE_AUTOMATIC_GAMMA.equals(comboName)
                 || WebFieldNames.GAMMA_LEVEL.equals(comboName)) {
             if (value == null || value.isNull()) throw new IllegalArgumentException("Missing adaptive gamma value");

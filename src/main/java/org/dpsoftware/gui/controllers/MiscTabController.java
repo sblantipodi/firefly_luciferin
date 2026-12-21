@@ -60,6 +60,8 @@ import java.time.temporal.ChronoUnit;
 @Slf4j
 public class MiscTabController {
 
+    private static final Color DEFAULT_COLOR = Color.rgb(255, 82, 0);
+
     @FXML
     public ColorPicker colorPicker;
     @FXML
@@ -231,7 +233,7 @@ public class MiscTabController {
     }
 
     /**
-     * Init form values
+     * Populate the desktop controls with the default lighting, capture, audio and profile settings.
      */
     void initDefaultValues() {
         gamma.setValue(Constants.GAMMA_DEFAULT);
@@ -260,7 +262,7 @@ public class MiscTabController {
         applyProfileButton.setDisable(true);
         profiles.setDisable(true);
         profiles.setValue(CommonUtility.getWord(LabelKey.DEFAULT));
-        colorPicker.setValue(Constants.DEFAULT_COLOR);
+        colorPicker.setValue(DEFAULT_COLOR);
         smoothingBtn.setDisable(true);
     }
 

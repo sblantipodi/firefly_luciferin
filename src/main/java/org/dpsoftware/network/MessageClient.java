@@ -27,7 +27,10 @@ import com.fasterxml.jackson.databind.ObjectReader;
 import lombok.extern.slf4j.Slf4j;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
+import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
+import org.dpsoftware.config.Enums;
+import org.dpsoftware.grabber.ColorFloat;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.elements.GlowWormDevice;
 import org.dpsoftware.utilities.CommonUtility;
@@ -37,6 +40,8 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -48,26 +53,28 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 public class MessageClient {
 
+    // Both formats carry the same float RGB triples. The prefix selects primary-strip rounding only.
+    static final String FLOAT_RGB_DITHER = "D:";
+    static final String FLOAT_RGB_ROUND = "F:";
+
     public Socket clientSocket;
     private PrintWriter out;
     private BufferedReader in;
     private long lastConnectionAttempt;
 
     /**
-     * Get the main instance status when in multi screen single device
+     * Polls the main instance over the same connection used for shared-strip frames.
      */
     public static void getSingleInstanceMultiScreenStatus() {
         ScheduledExecutorService scheduledExecutorService = Executors.newScheduledThreadPool(1);
         // Create a task that runs every 2 seconds
         Runnable framerateTask = () -> {
             try {
-                if (NetworkSingleton.getInstance().msgClient == null) {
-                    NetworkSingleton.getInstance().msgClient = new MessageClient();
-                }
-                if (!NetworkSingleton.getInstance().msgClient.startConnection(Constants.MSG_SERVER_HOST, Constants.MSG_SERVER_PORT)) {
+                MessageClient client = NetworkSingleton.getInstance().msgClient;
+                if (!client.startConnection(Constants.MSG_SERVER_HOST, Constants.MSG_SERVER_PORT)) {
                     return;
                 }
-                String response = NetworkSingleton.getInstance().msgClient.sendMessage(Constants.MSG_SERVER_STATUS);
+                String response = client.sendMessage(Constants.MSG_SERVER_STATUS);
                 if (response.isEmpty()) {
                     return;
                 }
@@ -106,13 +113,51 @@ public class MessageClient {
     }
 
     /**
-     * Connect to the message server
+     * Encodes a monitor's samples for the local line-oriented connection. Only the
+     * main instance knows the satellite layout, so shared UDP strips carry float RGB
+     * triples and the monitor's primary rounding mode. Other outputs keep packed RGB.
+     *
+     * @param instance monitor number starting at one
+     * @param samples capture colors after smoothing and temperature correction
+     * @param config monitor output settings
+     * @return one frame without the line terminator
+     */
+    public static String encodeFrame(int instance, ColorFloat[] samples, Configuration config) {
+        boolean dither = config.isDithering();
+        if (config.isWirelessStream() && Enums.StreamType.UDP.getStreamType().equals(config.getStreamType())) {
+            ByteBuffer rgb = ByteBuffer.allocate(samples.length * 3 * Float.BYTES);
+            for (ColorFloat color : samples) {
+                rgb.putFloat(color.r()).putFloat(color.g()).putFloat(color.b());
+            }
+            String prefix = dither ? FLOAT_RGB_DITHER : FLOAT_RGB_ROUND;
+            return instance + "," + prefix + Base64.getEncoder().encodeToString(rgb.array());
+        }
+        StringBuilder message = new StringBuilder().append(instance).append(',');
+        for (int i = 0; i < samples.length; i++) {
+            var color = dither ? samples[i].toDitheredColor(i) : samples[i].toColor();
+            message.append(color.getRGB()).append(',');
+        }
+        return message.toString();
+    }
+
+    /**
+     * Check if the client is connected to the message server.
+     *
+     * @return true if connected
+     */
+    public boolean isConnected() {
+        return clientSocket != null && clientSocket.isConnected() && !clientSocket.isClosed() && out != null && in != null;
+    }
+
+    /**
+     * Opens or reuses the connection shared by capture and status requests.
      *
      * @param ip   ip of the msg server
      * @param port port of the msg server
+     * @return true when connected, false on connection failure or during the retry delay
      */
     @SuppressWarnings("all")
-    public boolean startConnection(String ip, int port) {
+    public synchronized boolean startConnection(String ip, int port) {
         if (isConnected()) {
             return true;
         }
@@ -134,21 +179,12 @@ public class MessageClient {
     }
 
     /**
-     * Check if the client is connected to the message server.
-     *
-     * @return true if connected
-     */
-    public boolean isConnected() {
-        return clientSocket != null && clientSocket.isConnected() && !clientSocket.isClosed() && out != null && in != null;
-    }
-
-    /**
-     * Send msg to the message server
+     * Exchanges one request and its response atomically on the shared connection.
      *
      * @param msg message to send
-     * @return server response
+     * @return server response, or an empty string on disconnect or I/O failure
      */
-    public String sendMessage(String msg) {
+    public synchronized String sendMessage(String msg) {
         try {
             if (isConnected()) {
                 out.println(msg);

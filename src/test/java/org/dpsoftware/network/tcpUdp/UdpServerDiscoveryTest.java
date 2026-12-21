@@ -34,11 +34,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
+import java.awt.*;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -305,7 +307,7 @@ class UdpServerDiscoveryTest {
     }
 
     /**
-     * Verify that streaming and static discovery use the route to each device when the VPN adapter is enumerated first.
+     * Checks GlowStream and text discovery routes when a VPN adapter is enumerated first.
      *
      * @throws Exception if the test addresses or sockets cannot be set up
      */
@@ -333,11 +335,8 @@ class UdpServerDiscoveryTest {
             interfaces.when(NetworkInterface::getNetworkInterfaces).thenAnswer(call -> Collections.enumeration(adapters));
             executors.when(() -> Executors.newScheduledThreadPool(1)).thenReturn(executor);
             for (String targetIp : routes.keySet()) {
-                UdpClient client = new UdpClient(targetIp);
-                try {
-                    client.sendUdpStream("frame");
-                } finally {
-                    client.close();
+                try (UdpClient client = new UdpClient(targetIp)) {
+                    assertTrue(client.manageStream(new Color[]{Color.BLUE}, 255));
                 }
             }
             server.broadcastToCorrectNetworkAdapter();
@@ -356,7 +355,7 @@ class UdpServerDiscoveryTest {
     }
 
     /**
-     * Simulate source address selection on a host with multiple interfaces.
+     * Simulates route selection and checks binary stream packets separately from text discovery.
      * An explicit bind pins the source address. Wildcard sockets use the route to the destination.
      *
      * @param socket    mock socket whose routing behavior is configured
@@ -384,8 +383,15 @@ class UdpServerDiscoveryTest {
             DatagramPacket packet = call.getArgument(0);
             String targetIp = packet.getAddress().getHostAddress();
             InetAddress source = local.get() == null ? routes.get(targetIp) : local.get();
-            String data = payload(packet);
-            assertEquals("frame".equals(data) ? Constants.UDP_PORT : Constants.UDP_BROADCAST_PORT, packet.getPort());
+            String data;
+            if (packet.getPort() == Constants.UDP_PORT) {
+                assertArrayEquals(HexFormat.of().parseHex("4450530101ff000101000000ff"),
+                        Arrays.copyOfRange(packet.getData(), packet.getOffset(), packet.getOffset() + packet.getLength()));
+                data = "frame";
+            } else {
+                assertEquals(Constants.UDP_BROADCAST_PORT, packet.getPort());
+                data = payload(packet);
+            }
             sent.add(source.getHostAddress() + ">" + targetIp + " " + data);
             return null;
         }).when(socket).send(any());

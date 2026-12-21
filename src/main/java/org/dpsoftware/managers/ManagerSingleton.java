@@ -52,8 +52,8 @@ public class ManagerSingleton {
     // Shared with the web UI until the MQTT connection is restored.
     public volatile boolean mqttConnectionError = false;
     public Map<String, UdpClient> udpClient;
-    public boolean pipelineStarting = false;
-    public boolean pipelineStopping = false;
+    public volatile boolean pipelineStarting = false;
+    public volatile boolean pipelineStopping = false;
     public String lastEffectInUse = "";
     public boolean updateMqttDiscovery = false;
     public volatile boolean serialVersionOk = false;

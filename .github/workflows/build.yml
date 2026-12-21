@@ -64,11 +64,27 @@ jobs:
         run: |
           mv Firef*.exe FireflyLuciferinSetup.exe;
         shell: bash
+      - name: Upload unsigned artifact
+        id: upload-unsigned-artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: FireflyLuciferinSetup_${{steps.get-id.outputs.id}}_ALPHA_unsigned.exe
+          path: FireflyLuciferinSetup.exe
+      - name: Sign artifact with SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+          organization-id: 'f43ee680-693f-4ee2-8e32-773f8ac0034f'
+          project-slug: 'firefly_luciferin'
+          signing-policy-slug: 'test-signing'
+          github-artifact-id: '${{ steps.upload-unsigned-artifact.outputs.artifact-id }}'
+          wait-for-completion: true
+          output-artifact-directory: 'signed-artifact'
       - name: Creating artifact from BIN file
         uses: actions/upload-artifact@v7
         with:
           name: FireflyLuciferinSetup_${{steps.get-id.outputs.id}}_ALPHA.exe
-          path: FireflyLuciferinSetup.exe
+          path: signed-artifact/FireflyLuciferinSetup.exe
 
   linux_build_parallel:
     runs-on: ubuntu-26.04

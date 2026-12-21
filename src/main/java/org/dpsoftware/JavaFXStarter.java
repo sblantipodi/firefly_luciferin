@@ -21,32 +21,67 @@
 */
 package org.dpsoftware;
 
+import javafx.application.Application;
+import javafx.application.Platform;
+import javafx.stage.Stage;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.InstanceConfigurer;
 
+import javax.swing.*;
 import java.util.Objects;
 
 /**
- * Where everything begins
- * The reason for this is that the Main app extends Application and has a main method.
- * If that is the case, the LauncherHelper will check for the javafx.graphics module to be present as a named module.
- * If that module is not present, the launch is aborted.
- * This error comes from sun.launcher.LauncherHelper in the java.base module.
+ * The packaged entry point must be a plain Java class so the JVM does not
+ * launch JavaFX before Firefly has checked the arguments and display availability.
  */
 public class JavaFXStarter {
 
     static String[] startupArgs = null;
 
     /**
-     * Let's play!
+     * Set the log directory before loading Firefly and selecting the startup mode.
      *
-     * @param args args[0] contains the child number [1,2,3] to spawn, args[1] contains the profile to use
+     * @param args command-line arguments forwarded to {@link FireflyLuciferin#main(String[])}
+     * @throws Exception if application startup fails
      */
-    static void main(String... args) {
-        startupArgs = args;
+    static void main(String... args) throws Exception {
         // Don't log in this class, log is not initialized yet.
         System.setProperty(Constants.LUCIFERIN_PLACEHOLDER, InstanceConfigurer.getConfigPath());
         FireflyLuciferin.main(Objects.requireNonNull(args));
+    }
+
+    /**
+     * Launch the JavaFX application for a desktop session and wait for it to exit.
+     *
+     * @param args command-line arguments passed to JavaFX
+     * @throws IllegalStateException if JavaFX has already launched an application in this JVM
+     */
+    static void launchDesktop(String[] args) {
+        Application.launch(DesktopApplication.class, args);
+    }
+
+    /**
+     * Desktop startup runs on the JavaFX thread, including first-run settings.
+     */
+    public static final class DesktopApplication extends Application {
+        /**
+         * Initialize desktop services and start Firefly on the JavaFX application thread.
+         * Closing the last window leaves the tray and background services active.
+         *
+         * @param stage primary stage supplied by JavaFX, unused because Firefly manages its own windows
+         * @throws Exception if desktop initialization or application startup fails
+         */
+        @Override
+        public void start(Stage stage) throws Exception {
+            // Tray operation must not depend on opening the settings window first.
+            Platform.setImplicitExit(false);
+            MainSingleton.getInstance().hostServices = getHostServices();
+            FireflyLuciferin firefly = new FireflyLuciferin();
+            if (!NativeExecutor.isLinux()) {
+                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+            }
+            firefly.start();
+        }
     }
 
 }

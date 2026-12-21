@@ -246,9 +246,11 @@ public class GStreamerGrabber {
     }
 
     /**
-     * Implement framerate logic
+     * Resolves the output frame rate used for device pacing. An active smoothing
+     * target takes precedence. Otherwise, an unlocked capture rate uses Firefly's
+     * application-wide frame rate cap.
      *
-     * @return target framerate for the Glow Worm Device
+     * @return target frames per second for Glow Worm
      */
     public static long getTargetFramerateForDevice() {
         MainSingleton main = MainSingleton.getInstance();
@@ -256,7 +258,9 @@ public class GStreamerGrabber {
         if (!main.getConfig().getSmoothingType().equals(Enums.Smoothing.DISABLED.getBaseI18n()) && main.getConfig().getSmoothingTargetFramerate() > 0) {
             targetFramerate = main.getConfig().getSmoothingTargetFramerate();
         } else {
-            targetFramerate = Integer.parseInt(main.getConfig().getDesiredFramerate());
+            String desired = main.getConfig().getDesiredFramerate();
+            targetFramerate = Integer.parseInt(Enums.Framerate.UNLOCKED.getBaseI18n().equals(desired)
+                    ? Constants.FRAMERATE_CAP : desired);
         }
         return targetFramerate;
     }
@@ -508,19 +512,13 @@ public class GStreamerGrabber {
         }
 
         /**
-         * GPU has captured the screen and now we have an IntBuffer that contains the captured image.
-         * This method process that buffer to calculate average colors on the configured zones.
-         * This computation is done on the CPU side.
-         * The buffer used in this method is not backed by an accessible array, so you can't call asArray() on it,
-         * this kind of copy requires a lot of CPU/Memory time but it is required to use the SIMD AVX CPU instructions.
-         * The use of AVX512 / AVX256 guarantees a huge increase in performance on very large zones.
-         * <p>
-         * NOTE: Don't split this method, this code must run inside one method for maximum performance.
+         * Averages the captured LED zones using SIMD or scalar reads from the same buffer.
+         * While the desktop test pattern is visible, both paths sample only the tile interiors.
          *
          * @param width     captured image width
          * @param height    captured image height
-         * @param rgbBuffer the buffer that bake the captured screen image
-         * @return an array that contains the average color for each zones as ColorFloat (full precision 32 bit)
+         * @param rgbBuffer captured pixels including any row padding
+         * @return corrected floating-point colors in LED matrix order
          */
         private ColorFloat[] processBufferUsingCpu(int width, int height, IntBuffer rgbBuffer) {
             ColorFloat[] leds = new ColorFloat[ledMatrix.size()];
@@ -532,6 +530,8 @@ public class GStreamerGrabber {
                 SimdBenchmark.startSimdTime = System.nanoTime();
             }
             int widthPlusStride = ImageProcessor.getWidthPlusStride(width, height, rgbBuffer);
+            int resampling = main.getConfig().getResamplingFactor();
+            TestImageSampling testImage = TestImageSampling.forFrame(main.getConfig(), width, height);
 
             jdk.incubator.vector.VectorSpecies<Integer> SPECIES = main.SPECIES;
             MemorySegment memorySegment = (SPECIES != null) ? MemorySegment.ofBuffer(rgbBuffer) : null;
@@ -553,10 +553,19 @@ public class GStreamerGrabber {
             ledMatrix.forEach((key, value) -> {
                 int r = 0, g = 0, b = 0;
                 int pickNumber = 0;
-                int xCoordinate = (value.getX() / main.getConfig().getResamplingFactor());
-                int yCoordinate = (value.getY() / main.getConfig().getResamplingFactor());
-                int pixelInUseX = value.getWidth() / main.getConfig().getResamplingFactor();
-                int pixelInUseY = value.getHeight() / main.getConfig().getResamplingFactor();
+                int xCoordinate, yCoordinate, pixelInUseX, pixelInUseY;
+                if (testImage == null) {
+                    xCoordinate = value.getX() / resampling;
+                    yCoordinate = value.getY() / resampling;
+                    pixelInUseX = value.getWidth() / resampling;
+                    pixelInUseY = value.getHeight() / resampling;
+                } else {
+                    var tile = testImage.interior(value);
+                    xCoordinate = tile.x;
+                    yCoordinate = tile.y;
+                    pixelInUseX = tile.width;
+                    pixelInUseY = tile.height;
+                }
 
                 if (SPECIES != null && vectorLength > 0) {
                     if (log.isDebugEnabled() || main.isCpuLatencyBenchRunning()) {

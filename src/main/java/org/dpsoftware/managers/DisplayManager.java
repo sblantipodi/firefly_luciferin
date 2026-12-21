@@ -72,22 +72,29 @@ public class DisplayManager {
     }
 
     /**
-     * How many displays are available
+     * Count displays using JavaFX on the desktop and AWT in headless mode.
      *
-     * @return # of displays available
+     * @return the number of displays, or zero when AWT has no display in headless mode
      */
     public int displayNumber() {
+        if (MainSingleton.getInstance().isHeadlessMode()) {
+            return GraphicsEnvironment.isHeadless() ? 0 : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices().length;
+        }
         return Screen.getScreens().size();
     }
 
     /**
-     * Return a list of displays with infos, ordered by position.
-     * On Windows it uses both AWT and JavaFX to get all the needed infos.
+     * Enumerate displays from right to left, including native monitor handles on Windows.
+     * Headless instances use AWT alone for screen geometry so that {@code -h} still
+     * permits monitor capture when a display is available.
      *
-     * @return display infos
+     * @return display information in capture order, or an empty list when AWT is headless
      */
     public List<DisplayInfo> getDisplayList() {
-        List<DisplayInfo> displayInfoListJavaFX;
+        // An explicit -h can still have physical monitors available for capture.
+        if (GraphicsEnvironment.isHeadless()) {
+            return List.of();
+        }
         List<DisplayInfo> displayInfoListAwt = getScreensWithAWT();
         if (NativeExecutor.isWindows()) {
             User32.INSTANCE.EnumDisplayMonitors(null, null, (hMonitor, _, _, _) -> {
@@ -95,8 +102,7 @@ public class DisplayManager {
                 return 1;
             }, new WinDef.LPARAM(0));
         }
-        displayInfoListJavaFX = enrichJavaFxInfoWithAwt(displayInfoListAwt);
-        return displayInfoListJavaFX;
+        return MainSingleton.getInstance().isHeadlessMode() ? displayInfoListAwt : enrichJavaFxInfoWithAwt(displayInfoListAwt);
     }
 
     /**

@@ -30,34 +30,32 @@ import javafx.scene.control.Label;
 import javafx.scene.input.InputEvent;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.RowConstraints;
+import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
-import lombok.extern.slf4j.Slf4j;
 import org.dpsoftware.FireflyLuciferin;
 import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
-import org.dpsoftware.config.Configuration;
-import org.dpsoftware.config.Constants;
-import org.dpsoftware.config.Enums;
-import org.dpsoftware.config.LocalizedEnum;
-import org.dpsoftware.grabber.GrabberSingleton;
+import org.dpsoftware.config.*;
 import org.dpsoftware.gui.GuiManager;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.LabelKey;
 import org.dpsoftware.gui.TestCanvas;
+import org.dpsoftware.gui.controllers.options.ColorCorrectionOptions;
+import org.dpsoftware.gui.controllers.options.MiscTabOptions;
 import org.dpsoftware.managers.PipelineManager;
 import org.dpsoftware.managers.dto.HSLColor;
 import org.dpsoftware.utilities.CommonUtility;
 
 import java.awt.*;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * Color correction dialog controller
  */
-@Slf4j
 public class ColorCorrectionDialogController {
 
     @FXML
@@ -77,9 +75,23 @@ public class ColorCorrectionDialogController {
     @FXML
     public Slider hueMonitorSlider;
     @FXML
+    private Label hueMonitorValue;
+    private boolean settingPreviewSample;
+    @FXML
     public Slider greyChannel;
     @FXML
     public Slider whiteTemp;
+    @FXML
+    private Slider whiteBalanceRed, whiteBalanceGreen, whiteBalanceBlue;
+    @FXML
+    private Label whiteBalanceRedValue, whiteBalanceGreenValue, whiteBalanceBlueValue;
+    @FXML
+    private StackPane whiteBalanceSliders;
+    @FXML
+    private CheckBox whiteBalanceHighlightsOnly;
+    @FXML
+    private RowConstraints whiteBalanceRow;
+    private boolean updatingWhiteBalanceControls;
     @FXML
     public Label redLabel;
     @FXML
@@ -119,21 +131,12 @@ public class ColorCorrectionDialogController {
     private SettingsController settingsController;
 
     /**
-     * Init HSL Map
+     * Initializes the default HSL correction used by the desktop dialog.
      *
-     * @return clean hue map
+     * @return mutable map containing the initial adjustment for each channel
      */
     public static Map<Enums.ColorEnum, HSLColor> initHSLMap() {
-        Map<Enums.ColorEnum, HSLColor> hueMap = new HashMap<>();
-        hueMap.put(Enums.ColorEnum.RED, new HSLColor(0.0F, 0.0F, 0.0F));
-        hueMap.put(Enums.ColorEnum.YELLOW, new HSLColor(0.0F, 0.0F, 0.0F));
-        hueMap.put(Enums.ColorEnum.GREEN, new HSLColor(0.0F, 0.0F, 0.0F));
-        hueMap.put(Enums.ColorEnum.CYAN, new HSLColor(0.0F, 0.0F, 0.0F));
-        hueMap.put(Enums.ColorEnum.BLUE, new HSLColor(0.0F, 0.0F, 0.0F));
-        hueMap.put(Enums.ColorEnum.MAGENTA, new HSLColor(0.0F, 0.0F, 0.0F));
-        hueMap.put(Enums.ColorEnum.MASTER, new HSLColor(0.0F, 0.0F, 0.0F));
-        hueMap.put(Enums.ColorEnum.GREY, new HSLColor(0.0F, 0.0F, 0.0F));
-        return hueMap;
+        return ColorCorrectionOptions.neutralHueMap();
     }
 
     /**
@@ -155,10 +158,36 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Initialize controller with system's specs
+     * Initializes the calibration controls, keyboard navigation, and latency test.
+     * The sample slider drives both the numeric readout and the temperature or grayscale shortcut.
      */
     @FXML
     protected void initialize() {
+        configureSliderRange(ColorCorrectionOptions.HUE, redHue, yellowHue, greenHue, cyanHue, blueHue, magentaHue);
+        configureSliderRange(ColorCorrectionOptions.SAMPLE_SLIDER, hueMonitorSlider);
+        hueMonitorSlider.setBlockIncrement(ColorCorrectionOptions.SAMPLE_SLIDER.step());
+        hueMonitorSlider.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            if (event.isShiftDown() || event.isControlDown() || event.isAltDown() || event.isMetaDown()) {
+                return;
+            }
+            switch (event.getCode()) {
+                case UP, KP_UP -> hueMonitorSlider.decrement();
+                case DOWN, KP_DOWN -> hueMonitorSlider.increment();
+                default -> {
+                    return;
+                }
+            }
+            event.consume();
+        });
+        var samplePosition = hueMonitorSlider.valueProperty().map(value -> (int) Math.round(value.doubleValue()));
+        var sampleChannel = samplePosition.map(ColorCorrectionOptions::sampleChannel);
+        hueMonitorValue.textProperty().bind(samplePosition.map(ColorCorrectionOptions::sampleLabel));
+        whiteGreyLabel.textProperty().bind(sampleChannel.map(channel -> CommonUtility.getWord(
+                Color.GRAY.equals(channel) ? LabelKey.GREY_LABEL_CORRECTION : LabelKey.WHITE_LABEL_CORRECTION)));
+        configureSliderRange(ColorCorrectionOptions.SATURATION, redSaturation, yellowSaturation, greenSaturation,
+                cyanSaturation, blueSaturation, magentaSaturation, saturation);
+        configureSliderRange(ColorCorrectionOptions.LIGHTNESS, redLightness, yellowLightness, greenLightness,
+                cyanLightness, blueLightness, magentaLightness, saturationLightness, greyChannel);
         Platform.runLater(() -> {
             if (NativeExecutor.isLinux()) {
                 overlayBtn.setText(Constants.SHARP);
@@ -166,31 +195,25 @@ public class ColorCorrectionDialogController {
             initListeners(redSaturation, yellowSaturation, greenSaturation, cyanSaturation, blueSaturation, magentaSaturation, saturation);
             initListeners(redLightness, yellowLightness, greenLightness, cyanLightness, blueLightness, magentaLightness, saturationLightness);
             initListeners(redHue, yellowHue, greenHue, cyanHue, blueHue, magentaHue, null);
-            hueMonitorSlider.addEventFilter(KeyEvent.KEY_RELEASED, event -> {
-                if ((event.getCode() == KeyCode.UP || event.getCode() == KeyCode.DOWN) && hueMonitorSlider.isFocused()) {
-                    manageHueSliderValue();
-                }
-            });
-            hueMonitorSlider.setOnMouseReleased(_ -> manageHueSliderValue());
+            samplePosition.addListener((_, _, position) -> updateSamplePreview(position, sampleChannel.getValue()));
+            hueMonitorSlider.setOnMouseReleased(_ -> updateSamplePreview(samplePosition.getValue(), sampleChannel.getValue()));
             whiteTemp.addEventFilter(KeyEvent.KEY_RELEASED, event -> {
                 if ((event.getCode() == KeyCode.RIGHT || event.getCode() == KeyCode.LEFT) && whiteTemp.isFocused()) {
                     setWhiteTemperature();
                 }
             });
             whiteTemp.setOnMouseReleased(_ -> setWhiteTemperature());
-            whiteGreyLabel.setOnMouseReleased(_ -> setWhiteGreyValue());
+            whiteGreyLabel.setOnMouseReleased(_ -> setWhiteGreyValue(sampleChannel.getValue()));
             whiteTemp.setValue(MainSingleton.getInstance().config.getWhiteTemperature() * 100);
+            initWhiteBalanceControls();
             applyLabelClass(masterLabel, Constants.CSS_CLASS_LABEL);
             GuiSingleton.getInstance().selectedChannel = Color.BLACK;
-            GuiSingleton.getInstance().hueTestImageValue = 0.0F;
-            whiteGreyLabel.getStyleClass().add(Constants.CSS_SMALL_LINE_SPACING);
-            halfFullSaturation.getItems().add(CommonUtility.getWord(LabelKey.TC_FULL_SATURATION) + " (100%)");
-            halfFullSaturation.getItems().add(CommonUtility.getWord(LabelKey.TC_FULL_SATURATION) + " (75%)");
-            halfFullSaturation.getItems().add(CommonUtility.getWord(LabelKey.TC_FULL_SATURATION) + " (50%)");
-            halfFullSaturation.getItems().add(CommonUtility.getWord(LabelKey.TC_FULL_SATURATION) + " (25%)");
-            halfFullSaturation.getItems().add(CommonUtility.getWord(LabelKey.TC_FULL_SATURATION) + " (5%)");
-            halfFullSaturation.getItems().add(Constants.RGB);
-            halfFullSaturation.setValue(CommonUtility.getWord(LabelKey.TC_FULL_SATURATION) + " (100%)");
+            setPreviewSample(ColorCorrectionOptions.SAMPLE_SLIDER.neutral());
+            String saturationLabel = CommonUtility.getWord(LabelKey.TC_FULL_SATURATION);
+            for (String preset : ColorCorrectionOptions.SAMPLE_SATURATIONS) {
+                halfFullSaturation.getItems().add(preset.equals(Constants.RGB) ? preset : saturationLabel + " (" + preset + ")");
+            }
+            halfFullSaturation.getSelectionModel().selectFirst();
             halfFullSaturation.valueProperty().addListener((_, _, _) ->
                     testCanvas.drawTestShapes(MainSingleton.getInstance().config, halfFullSaturation.getSelectionModel().getSelectedIndex()));
             for (int i = 1; i <= 10; i++) {
@@ -206,25 +229,78 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Manage hue slider value
+     * Configures the bounds and tick interval for the specified calibration sliders.
+     *
+     * @param range limits and increment of the calibration control
+     * @param sliders desktop controls that use the shared range
      */
-    private void manageHueSliderValue() {
-        GuiSingleton.getInstance().hueTestImageValue = (int) hueMonitorSlider.getValue();
-        if (Color.RED.equals(GuiSingleton.getInstance().selectedChannel)) {
-            GuiSingleton.getInstance().hueTestImageValue += Enums.ColorEnum.RED.getVal();
-            if (GuiSingleton.getInstance().hueTestImageValue < 0) {
-                GuiSingleton.getInstance().hueTestImageValue = Constants.DEGREE_360 + GuiSingleton.getInstance().hueTestImageValue; // subtract a negative value
+    private void configureSliderRange(ColorCorrectionOptions.Range range, Slider... sliders) {
+        for (Slider slider : sliders) {
+            slider.setMin(range.min());
+            slider.setMax(range.max());
+            slider.setMajorTickUnit(range.step());
+        }
+    }
+
+    /**
+     * Draws the selected hue or gray level and highlights its calibration row.
+     *
+     * @param position  rounded position of the test slider
+     * @param reference calibration channel corresponding to the position
+     */
+    private void updateSamplePreview(int position, Color reference) {
+        if (settingPreviewSample) {
+            return;
+        }
+        GuiSingleton gui = GuiSingleton.getInstance();
+        if (gui.testImageSliderValue == position && reference.equals(gui.selectedChannel)) {
+            return;
+        }
+        gui.testImageSliderValue = position;
+        showPreview(reference);
+    }
+
+    /**
+     * Positions the test slider for a programmatically selected reference without redrawing the canvas.
+     *
+     * @param position hue or grayscale position on the test slider
+     */
+    private void setPreviewSample(double position) {
+        GuiSingleton.getInstance().testImageSliderValue = (int) position;
+        settingPreviewSample = true;
+        hueMonitorSlider.setValue(position);
+        settingPreviewSample = false;
+    }
+
+    /**
+     * Selects a new row's reference while preserving the current sample when editing the same row.
+     *
+     * @param position default slider position for the selected row
+     */
+    private void showChannelPreview(double position) {
+        Color reference = ColorCorrectionOptions.sampleChannel((int) position);
+        if (!reference.equals(GuiSingleton.getInstance().selectedChannel)) {
+            setPreviewSample(position);
+        }
+        showPreview(reference);
+    }
+
+    /**
+     * Draws the selected test pattern with the current calibration and saturation preset.
+     *
+     * @param channel chromatic color row or a white, gray, or LED layout reference
+     */
+    private void showPreview(Color channel) {
+        GuiSingleton gui = GuiSingleton.getInstance();
+        if (!channel.equals(gui.selectedChannel)) {
+            boolean grayscale = Color.GRAY.equals(channel) || Color.WHITE.equals(channel);
+            halfFullSaturation.setDisable(grayscale);
+            if (grayscale && latencyTestToggle.isSelected()) {
+                latencyTestToggle.setSelected(false);
+                latencyTest();
             }
-        } else if (Color.YELLOW.equals(GuiSingleton.getInstance().selectedChannel)) {
-            GuiSingleton.getInstance().hueTestImageValue += Enums.ColorEnum.YELLOW.getVal();
-        } else if (Color.GREEN.equals(GuiSingleton.getInstance().selectedChannel)) {
-            GuiSingleton.getInstance().hueTestImageValue += Enums.ColorEnum.GREEN.getVal();
-        } else if (Color.CYAN.equals(GuiSingleton.getInstance().selectedChannel)) {
-            GuiSingleton.getInstance().hueTestImageValue += Enums.ColorEnum.CYAN.getVal();
-        } else if (Color.BLUE.equals(GuiSingleton.getInstance().selectedChannel)) {
-            GuiSingleton.getInstance().hueTestImageValue += Enums.ColorEnum.BLUE.getVal();
-        } else if (Color.MAGENTA.equals(GuiSingleton.getInstance().selectedChannel)) {
-            GuiSingleton.getInstance().hueTestImageValue += Enums.ColorEnum.MAGENTA.getVal();
+            gui.selectedChannel = channel;
+            setLabelClass();
         }
         testCanvas.drawTestShapes(MainSingleton.getInstance().config, halfFullSaturation.getSelectionModel().getSelectedIndex());
     }
@@ -301,181 +377,162 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Add/remove CSS class to sliders and labels
+     * Opens the grayscale preview for gray samples and the temperature preview for hues or full white.
      *
-     * @param cssStyle style class to use
+     * @param channel calibration channel at the current test slider position
      */
-    private void setSliderAndLabelClass(String cssStyle) {
-        if (hueMonitorSlider != null && hueMonitorSlider.getStyleClass() != null) {
-            setHueSlider(cssStyle, hueMonitorSlider);
-        }
-    }
-
-    /**
-     * Set hue sliders value and CSS classes
-     *
-     * @param cssStyle style to use
-     * @param slider   hueMonitorSlider or hueLedSlider
-     */
-    private void setHueSlider(String cssStyle, Slider slider) {
-        slider.getStyleClass().clear();
-        slider.getStyleClass().add(Constants.CSS_STYLE_SLIDER);
-        slider.getStyleClass().add(cssStyle);
-        slider.setDisable(cssStyle.equals(Constants.CSS_STYLE_MASTER_HUE));
-        setLabelClass();
-    }
-
-    /**
-     * Set white or gray value
-     */
-    private void setWhiteGreyValue() {
-        if (whiteGreyLabel.getText().equals(CommonUtility.getWord(LabelKey.WHITE_LABEL_CORRECTION))) {
-            setWhiteTemperature();
-        } else {
+    private void setWhiteGreyValue(Color channel) {
+        if (Color.GRAY.equals(channel)) {
             setGreyLightness();
+        } else {
+            setWhiteTemperature();
         }
     }
 
     /**
-     * Set White Temp
+     * Updates the active color temperature and refreshes the white calibration pattern.
      */
     private void setWhiteTemperature() {
-        GuiSingleton.getInstance().selectedChannel = Color.WHITE;
-        settingsController.miscTabController.whiteTemp.setValue((int) whiteTemp.getValue());
-        MainSingleton.getInstance().config.setWhiteTemperature((int) whiteTemp.getValue());
+        settingsController.miscTabController.whiteTemp.setValue(whiteTemp.getValue());
+        MainSingleton.getInstance().config.setWhiteTemperature(MiscTabOptions.storedWhiteTemperature(whiteTemp.getValue()));
         settingsController.miscTabController.turnOnLEDs(MainSingleton.getInstance().config, false);
-        testCanvas.drawTestShapes(MainSingleton.getInstance().config, halfFullSaturation.getSelectionModel().getSelectedIndex());
-        setSliderAndLabelClass(Constants.CSS_STYLE_MASTER_HUE);
-        hueMonitorSlider.setValue(0);
+        showChannelPreview(ColorCorrectionOptions.SAMPLE_SLIDER.max());
     }
 
     /**
-     * Set White Temp
+     * Enables live RGB and highlight edits on the instance sending the LED frames.
+     * Switching modes keeps the current sample visible for comparison.
+     */
+    private void initWhiteBalanceControls() {
+        // The instance that sends the combined frame owns the shared strip's calibration.
+        if (CommonUtility.isSingleDeviceOtherInstance()) {
+            whiteBalanceSliders.setManaged(false);
+            whiteBalanceSliders.setVisible(false);
+            whiteBalanceRow.setPrefHeight(0);
+            whiteBalanceRow.setMaxHeight(0);
+            return;
+        }
+        GuiManager.createTooltip(LabelKey.TOOLTIP_WHITE_BALANCE_HIGHLIGHTS, whiteBalanceHighlightsOnly);
+        whiteBalanceHighlightsOnly.setOnAction(_ -> {
+            updateWhiteBalance();
+            showPreview(GuiSingleton.getInstance().selectedChannel);
+        });
+        whiteBalanceRedValue.textProperty().bind(whiteBalanceRed.valueProperty().asString("%.0f%%"));
+        whiteBalanceGreenValue.textProperty().bind(whiteBalanceGreen.valueProperty().asString("%.0f%%"));
+        whiteBalanceBlueValue.textProperty().bind(whiteBalanceBlue.valueProperty().asString("%.0f%%"));
+        for (Slider slider : List.of(whiteBalanceRed, whiteBalanceGreen, whiteBalanceBlue)) {
+            GuiManager.createTooltip(LabelKey.TOOLTIP_WHITE_BALANCE, slider);
+            slider.valueProperty().addListener((_, _, _) -> {
+                if (!updatingWhiteBalanceControls) {
+                    updateWhiteBalance();
+                    showChannelPreview(ColorCorrectionOptions.SAMPLE_SLIDER.max());
+                }
+            });
+        }
+    }
+
+    /**
+     * Loads the RGB sliders and highlight checkbox while suppressing live calibration updates.
+     *
+     * @param whiteBalance the active or restored gains and mode to display
+     */
+    private void setWhiteBalanceControls(WhiteBalance whiteBalance) {
+        updatingWhiteBalanceControls = true;
+        whiteBalanceRed.setValue(whiteBalance.red());
+        whiteBalanceGreen.setValue(whiteBalance.green());
+        whiteBalanceBlue.setValue(whiteBalance.blue());
+        whiteBalanceHighlightsOnly.setSelected(whiteBalance.highlightsOnly());
+        updatingWhiteBalanceControls = false;
+    }
+
+    /**
+     * Stores the current RGB gains and highlight selection in the active configuration.
+     */
+    private void updateWhiteBalance() {
+        Configuration config = MainSingleton.getInstance().config;
+        ColorCorrectionOptions.applyWhiteBalance(config, whiteBalanceRed.getValue(), whiteBalanceGreen.getValue(),
+                whiteBalanceBlue.getValue(), whiteBalanceHighlightsOnly.isSelected());
+    }
+
+    /**
+     * Updates the grayscale correction and selects the gray test sample.
      */
     private void setGreyLightness() {
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.GREY).setLightness((float) greyChannel.getValue() / Constants.LIGHTNESS_PRECISION);
-        if (!GuiSingleton.getInstance().selectedChannel.equals(Color.GRAY)) {
-            GuiSingleton.getInstance().hueTestImageValue = Enums.ColorEnum.GREY.getVal();
-            hueMonitorSlider.setValue(0.0F);
-        }
-        GuiSingleton.getInstance().selectedChannel = Color.GRAY;
-        testCanvas.drawTestShapes(MainSingleton.getInstance().config, halfFullSaturation.getSelectionModel().getSelectedIndex());
-        setSliderAndLabelClass(Constants.CSS_STYLE_GREY_HUE_VERTICAL);
+        updateHsl(Enums.ColorEnum.GREY, 0, 0, greyChannel.getValue());
+        showChannelPreview(ColorCorrectionOptions.SAMPLE_GRAY_START + 50);
     }
 
     /**
-     * Set red channel
+     * Applies the red HSL controls and selects the red-sector preview.
      */
     private void setRedChannel() {
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.RED).setSaturation((float) redSaturation.getValue());
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.RED).setLightness((float) redLightness.getValue() / Constants.LIGHTNESS_PRECISION);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.RED).setHue((float) redHue.getValue());
-        if (!GuiSingleton.getInstance().selectedChannel.equals(Color.RED)) {
-            GuiSingleton.getInstance().hueTestImageValue = Enums.ColorEnum.RED.getVal();
-            hueMonitorSlider.setValue(0.0F);
-        }
-        GuiSingleton.getInstance().selectedChannel = Color.RED;
-        testCanvas.drawTestShapes(MainSingleton.getInstance().config, halfFullSaturation.getSelectionModel().getSelectedIndex());
-        setSliderAndLabelClass(Constants.CSS_STYLE_RED_HUE_VERTICAL);
+        updateHsl(Enums.ColorEnum.RED, redHue.getValue(), redSaturation.getValue(), redLightness.getValue());
+        showChannelPreview(Enums.ColorEnum.RED.getVal());
     }
 
     /**
-     * Set yellow channel
+     * Applies the yellow HSL controls and selects the yellow-sector preview.
      */
     private void setYellowChannel() {
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.YELLOW).setSaturation((float) yellowSaturation.getValue());
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.YELLOW).setLightness((float) yellowLightness.getValue() / Constants.LIGHTNESS_PRECISION);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.YELLOW).setHue((float) yellowHue.getValue());
-        if (!GuiSingleton.getInstance().selectedChannel.equals(Color.YELLOW)) {
-            GuiSingleton.getInstance().hueTestImageValue = Enums.ColorEnum.YELLOW.getVal();
-            hueMonitorSlider.setValue(0.0F);
-        }
-        GuiSingleton.getInstance().selectedChannel = Color.YELLOW;
-        testCanvas.drawTestShapes(MainSingleton.getInstance().config, halfFullSaturation.getSelectionModel().getSelectedIndex());
-        setSliderAndLabelClass(Constants.CSS_STYLE_YELLOW_HUE_VERTICAL);
+        updateHsl(Enums.ColorEnum.YELLOW, yellowHue.getValue(), yellowSaturation.getValue(), yellowLightness.getValue());
+        showChannelPreview(Enums.ColorEnum.YELLOW.getVal());
     }
 
     /**
-     * Set green channel
+     * Applies the green HSL controls and selects the green-sector preview.
      */
     private void setGreenChannel() {
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.GREEN).setSaturation((float) greenSaturation.getValue());
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.GREEN).setLightness((float) greenLightness.getValue() / Constants.LIGHTNESS_PRECISION);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.GREEN).setHue((float) greenHue.getValue());
-        if (!GuiSingleton.getInstance().selectedChannel.equals(Color.GREEN)) {
-            GuiSingleton.getInstance().hueTestImageValue = Enums.ColorEnum.GREEN.getVal();
-            hueMonitorSlider.setValue(0.0F);
-        }
-        GuiSingleton.getInstance().selectedChannel = Color.GREEN;
-        testCanvas.drawTestShapes(MainSingleton.getInstance().config, halfFullSaturation.getSelectionModel().getSelectedIndex());
-        setSliderAndLabelClass(Constants.CSS_STYLE_GREEN_HUE_VERTICAL);
+        updateHsl(Enums.ColorEnum.GREEN, greenHue.getValue(), greenSaturation.getValue(), greenLightness.getValue());
+        showChannelPreview(Enums.ColorEnum.GREEN.getVal());
     }
 
     /**
-     * Set cyan channel
+     * Applies the cyan HSL controls and selects the cyan-sector preview.
      */
     private void setCyanChannel() {
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.CYAN).setSaturation((float) cyanSaturation.getValue());
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.CYAN).setLightness((float) cyanLightness.getValue() / Constants.LIGHTNESS_PRECISION);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.CYAN).setHue((float) cyanHue.getValue());
-        if (!GuiSingleton.getInstance().selectedChannel.equals(Color.CYAN)) {
-            GuiSingleton.getInstance().hueTestImageValue = Enums.ColorEnum.CYAN.getVal();
-            hueMonitorSlider.setValue(0.0F);
-        }
-        GuiSingleton.getInstance().selectedChannel = Color.CYAN;
-        testCanvas.drawTestShapes(MainSingleton.getInstance().config, halfFullSaturation.getSelectionModel().getSelectedIndex());
-        setSliderAndLabelClass(Constants.CSS_STYLE_CYAN_HUE_VERTICAL);
+        updateHsl(Enums.ColorEnum.CYAN, cyanHue.getValue(), cyanSaturation.getValue(), cyanLightness.getValue());
+        showChannelPreview(Enums.ColorEnum.CYAN.getVal());
     }
 
     /**
-     * Set blue channel
+     * Applies the blue HSL controls and selects the blue-sector preview.
      */
     private void setBlueChannel() {
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.BLUE).setSaturation((float) blueSaturation.getValue());
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.BLUE).setLightness((float) blueLightness.getValue() / Constants.LIGHTNESS_PRECISION);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.BLUE).setHue((float) blueHue.getValue());
-        if (!GuiSingleton.getInstance().selectedChannel.equals(Color.BLUE)) {
-            GuiSingleton.getInstance().hueTestImageValue = Enums.ColorEnum.BLUE.getVal();
-            hueMonitorSlider.setValue(0.0F);
-        }
-        GuiSingleton.getInstance().selectedChannel = Color.BLUE;
-        testCanvas.drawTestShapes(MainSingleton.getInstance().config, halfFullSaturation.getSelectionModel().getSelectedIndex());
-        setSliderAndLabelClass(Constants.CSS_STYLE_BLUE_HUE_VERTICAL);
+        updateHsl(Enums.ColorEnum.BLUE, blueHue.getValue(), blueSaturation.getValue(), blueLightness.getValue());
+        showChannelPreview(Enums.ColorEnum.BLUE.getVal());
     }
 
     /**
-     * Set magenta channel
+     * Applies the magenta HSL controls and selects the magenta-sector preview.
      */
     private void setMagentaChannel() {
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.MAGENTA).setSaturation((float) magentaSaturation.getValue());
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.MAGENTA).setLightness((float) magentaLightness.getValue() / Constants.LIGHTNESS_PRECISION);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.MAGENTA).setHue((float) magentaHue.getValue());
-        if (!GuiSingleton.getInstance().selectedChannel.equals(Color.MAGENTA)) {
-            GuiSingleton.getInstance().hueTestImageValue = Enums.ColorEnum.MAGENTA.getVal();
-            hueMonitorSlider.setValue(0.0F);
-        }
-        GuiSingleton.getInstance().selectedChannel = Color.MAGENTA;
-        testCanvas.drawTestShapes(MainSingleton.getInstance().config, halfFullSaturation.getSelectionModel().getSelectedIndex());
-        setSliderAndLabelClass(Constants.CSS_STYLE_MAGENTA_HUE_VERTICAL);
+        updateHsl(Enums.ColorEnum.MAGENTA, magentaHue.getValue(), magentaSaturation.getValue(), magentaLightness.getValue());
+        showChannelPreview(Enums.ColorEnum.MAGENTA.getVal());
     }
 
     /**
-     * Set master channel
+     * Applies the master saturation and lightness controls and restores the LED layout pattern.
      */
     private void setMasterChannel() {
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.MASTER).setSaturation((float) saturation.getValue());
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.MASTER).setLightness((float) saturationLightness.getValue() / Constants.LIGHTNESS_PRECISION);
-        if (!GuiSingleton.getInstance().selectedChannel.equals(Color.BLACK)) {
-            GuiSingleton.getInstance().hueTestImageValue = 0;
-            hueMonitorSlider.setValue(0.0F);
-        }
-        GuiSingleton.getInstance().selectedChannel = Color.BLACK;
-        testCanvas.drawTestShapes(MainSingleton.getInstance().config, halfFullSaturation.getSelectionModel().getSelectedIndex());
-        setSliderAndLabelClass(Constants.CSS_STYLE_MASTER_HUE);
+        updateHsl(Enums.ColorEnum.MASTER, 0, saturation.getValue(), saturationLightness.getValue());
+        showPreview(Color.BLACK);
     }
 
     /**
-     * Set label class
+     * Applies one desktop HSL row to the running configuration.
+     *
+     * @param channel    color range edited by the row
+     * @param hue        hue shift in degrees
+     * @param saturation saturation offset as a fraction
+     * @param lightness  lightness in slider units
+     */
+    private void updateHsl(Enums.ColorEnum channel, double hue, double saturation, double lightness) {
+        ColorCorrectionOptions.applyHsl(MainSingleton.getInstance().config,
+                Map.of(channel, ColorCorrectionOptions.storedHsl(hue, saturation, lightness)));
+    }
+
+    /**
+     * Highlights the active calibration row, sharing one label between white and gray samples.
      */
     private void setLabelClass() {
         if (GuiSingleton.getInstance().selectedChannel.equals(Color.RED)) {
@@ -493,13 +550,7 @@ public class ColorCorrectionDialogController {
         } else if (GuiSingleton.getInstance().selectedChannel.equals(Color.BLACK)) {
             applyLabelClass(masterLabel, Constants.CSS_CLASS_LABEL);
         } else if (GuiSingleton.getInstance().selectedChannel.equals(Color.WHITE) || GuiSingleton.getInstance().selectedChannel.equals(Color.GRAY)) {
-            if (GuiSingleton.getInstance().selectedChannel.equals(Color.WHITE)) {
-                whiteGreyLabel.setText(CommonUtility.getWord(LabelKey.WHITE_LABEL_CORRECTION));
-            } else {
-                whiteGreyLabel.setText(CommonUtility.getWord(LabelKey.GREY_LABEL_CORRECTION));
-            }
             applyLabelClass(whiteGreyLabel, Constants.CSS_CLASS_LABEL);
-            whiteGreyLabel.getStyleClass().add(Constants.CSS_SMALL_LINE_SPACING);
         }
     }
 
@@ -533,14 +584,15 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Init form values by reading existing config file
+     * Loads the saved HSL settings and the active white balance into the dialog.
      *
-     * @param currentConfig stored config
+     * @param currentConfig the saved profile supplying the HSL settings
      */
     public void initValuesFromSettingsFile(Configuration currentConfig) {
         initSaturationValues(currentConfig);
         initLightnessValues(currentConfig);
         initHueValues(currentConfig);
+        setWhiteBalanceControls(MainSingleton.getInstance().config.getWhiteBalance());
         setTooltips();
     }
 
@@ -560,19 +612,19 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Init lightness values
+     * Loads stored lightness adjustments into the desktop sliders in display units.
      *
-     * @param currentConfig from file
+     * @param currentConfig profile supplying the per-channel, grayscale, and master lightness adjustments
      */
     private void initLightnessValues(Configuration currentConfig) {
-        redLightness.setValue(currentConfig.getHueMap().get(Enums.ColorEnum.RED).getLightness() * Constants.LIGHTNESS_PRECISION);
-        yellowLightness.setValue(currentConfig.getHueMap().get(Enums.ColorEnum.YELLOW).getLightness() * Constants.LIGHTNESS_PRECISION);
-        greenLightness.setValue(currentConfig.getHueMap().get(Enums.ColorEnum.GREEN).getLightness() * Constants.LIGHTNESS_PRECISION);
-        cyanLightness.setValue(currentConfig.getHueMap().get(Enums.ColorEnum.CYAN).getLightness() * Constants.LIGHTNESS_PRECISION);
-        blueLightness.setValue(currentConfig.getHueMap().get(Enums.ColorEnum.BLUE).getLightness() * Constants.LIGHTNESS_PRECISION);
-        magentaLightness.setValue(currentConfig.getHueMap().get(Enums.ColorEnum.MAGENTA).getLightness() * Constants.LIGHTNESS_PRECISION);
-        saturationLightness.setValue(currentConfig.getHueMap().get(Enums.ColorEnum.MASTER).getLightness() * Constants.LIGHTNESS_PRECISION);
-        greyChannel.setValue(currentConfig.getHueMap().get(Enums.ColorEnum.GREY).getLightness() * Constants.LIGHTNESS_PRECISION);
+        redLightness.setValue(ColorCorrectionOptions.sliderLightness(currentConfig.getHueMap().get(Enums.ColorEnum.RED)));
+        yellowLightness.setValue(ColorCorrectionOptions.sliderLightness(currentConfig.getHueMap().get(Enums.ColorEnum.YELLOW)));
+        greenLightness.setValue(ColorCorrectionOptions.sliderLightness(currentConfig.getHueMap().get(Enums.ColorEnum.GREEN)));
+        cyanLightness.setValue(ColorCorrectionOptions.sliderLightness(currentConfig.getHueMap().get(Enums.ColorEnum.CYAN)));
+        blueLightness.setValue(ColorCorrectionOptions.sliderLightness(currentConfig.getHueMap().get(Enums.ColorEnum.BLUE)));
+        magentaLightness.setValue(ColorCorrectionOptions.sliderLightness(currentConfig.getHueMap().get(Enums.ColorEnum.MAGENTA)));
+        saturationLightness.setValue(ColorCorrectionOptions.sliderLightness(currentConfig.getHueMap().get(Enums.ColorEnum.MASTER)));
+        greyChannel.setValue(ColorCorrectionOptions.sliderLightness(currentConfig.getHueMap().get(Enums.ColorEnum.GREY)));
     }
 
     /**
@@ -646,16 +698,13 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Save button from main controller
+     * Copies the active HSL calibration into the configuration being saved by the settings controller.
      *
-     * @param config stored config
+     * @param config destination profile receiving the active HSL calibration
      */
     @FXML
     public void save(Configuration config) {
         stopLatencyTest();
-        saveSaturationValues(config);
-        saveLightnessValues(config);
-        saveHueValues(config);
         config.setHueMap(MainSingleton.getInstance().config.getHueMap());
     }
 
@@ -715,43 +764,35 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Show overlay
+     * Opens diagnostics in place of the editor. After the Test Image has been
+     * reopened, the same button closes only the panel and keeps the editor visible.
+     * Leaves the editor open if its configured monitor is no longer available.
      */
     @FXML
     public void showOverlay() {
+        var overlay = testCanvas.getRleVisualMapHandler();
+        if (overlay.isShowing()) {
+            overlay.getOverlayStage().hide();
+            return;
+        }
+        if (!overlay.startOverlayOnlyMode()) return;
+        stopLatencyTest();
         Stage colorDialog = GuiSingleton.getInstance().getColorDialog();
-        if (GuiSingleton.getInstance().rleVisualMapVisible) {
-            testCanvas.stopOverlayOnlyMode();
-            if (colorDialog != null) {
-                colorDialog.setAlwaysOnTop(true);
-                colorDialog.show();
-            }
-        } else {
-            GrabberSingleton.getInstance().losslessCompressionLog = true;
-            GuiSingleton.getInstance().rleVisualMapVisible = true;
-            testCanvas.injectColorDialogController();
-            if (testCanvas.getColorCorrectionDialogController() != null) {
-                testCanvas.getColorCorrectionDialogController().stopLatencyTest();
-            }
-            testCanvas.startOverlayOnlyMode();
-            testCanvas.drawTestShapes(MainSingleton.getInstance().config, 0);
-            if (colorDialog != null) {
-                colorDialog.hide();
-            }
+        if (colorDialog != null) {
+            colorDialog.hide();
         }
     }
 
     /**
-     * Show live capture image from screen capture or USB video
+     * Switches between the test pattern and live preview without disturbing diagnostics.
+     *
+     * @param e input event used to reopen the color controls
      */
     @FXML
     public void showLivevCapture(InputEvent e) {
         GuiSingleton.getInstance().setShowLiveCapture(!GuiSingleton.getInstance().isShowLiveCapture());
         stopLatencyTest();
-        // Stop the capture timeline and exit overlay only mode, then hide the canvas stage
-        // (do not close it: closing it mid render frame orphans the NGCanvas and exhausts the Prism texture pool).
-        // The new canvas reuses the same stage via show().
-        testCanvas.stopForRecreate();
+        // Reuse the hidden editor stage and its canvas on the next preview.
         testCanvas.stage.hide();
         if (!MainSingleton.getInstance().RUNNING) {
             PipelineManager.restartCapture(CommonUtility::run);
@@ -771,51 +812,6 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Save saturation values
-     *
-     * @param config from file
-     */
-    private void saveSaturationValues(Configuration config) {
-        config.getHueMap().get(Enums.ColorEnum.RED).setSaturation((float) redSaturation.getValue());
-        config.getHueMap().get(Enums.ColorEnum.YELLOW).setSaturation((float) yellowSaturation.getValue());
-        config.getHueMap().get(Enums.ColorEnum.GREEN).setSaturation((float) greenSaturation.getValue());
-        config.getHueMap().get(Enums.ColorEnum.CYAN).setSaturation((float) cyanSaturation.getValue());
-        config.getHueMap().get(Enums.ColorEnum.BLUE).setSaturation((float) blueSaturation.getValue());
-        config.getHueMap().get(Enums.ColorEnum.MAGENTA).setSaturation((float) magentaSaturation.getValue());
-        config.getHueMap().get(Enums.ColorEnum.MASTER).setSaturation((float) saturation.getValue());
-    }
-
-    /**
-     * Save lightness values
-     *
-     * @param config from file
-     */
-    private void saveLightnessValues(Configuration config) {
-        config.getHueMap().get(Enums.ColorEnum.RED).setLightness((float) redLightness.getValue());
-        config.getHueMap().get(Enums.ColorEnum.YELLOW).setLightness((float) yellowLightness.getValue());
-        config.getHueMap().get(Enums.ColorEnum.GREEN).setLightness((float) greenLightness.getValue());
-        config.getHueMap().get(Enums.ColorEnum.CYAN).setLightness((float) cyanLightness.getValue());
-        config.getHueMap().get(Enums.ColorEnum.BLUE).setLightness((float) blueLightness.getValue());
-        config.getHueMap().get(Enums.ColorEnum.MAGENTA).setLightness((float) magentaLightness.getValue());
-        config.getHueMap().get(Enums.ColorEnum.MASTER).setLightness((float) saturationLightness.getValue());
-        config.getHueMap().get(Enums.ColorEnum.GREY).setLightness((float) greyChannel.getValue());
-    }
-
-    /**
-     * Save hue values
-     *
-     * @param config from file
-     */
-    private void saveHueValues(Configuration config) {
-        config.getHueMap().get(Enums.ColorEnum.RED).setHue((float) redHue.getValue());
-        config.getHueMap().get(Enums.ColorEnum.YELLOW).setHue((float) yellowHue.getValue());
-        config.getHueMap().get(Enums.ColorEnum.GREEN).setHue((float) greenHue.getValue());
-        config.getHueMap().get(Enums.ColorEnum.CYAN).setHue((float) cyanHue.getValue());
-        config.getHueMap().get(Enums.ColorEnum.BLUE).setHue((float) blueHue.getValue());
-        config.getHueMap().get(Enums.ColorEnum.MAGENTA).setHue((float) magentaHue.getValue());
-    }
-
-    /**
      * Stop latency test executor
      */
     public void stopLatencyTest() {
@@ -825,11 +821,14 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Reset all sliders
+     * Resets the LED layout, color controls, and preview sample, then displays the LED layout pattern.
      */
     @FXML
     public void reset() {
         Configuration c = CommonUtility.deepClone(testCanvas.getConfigHistory().getFirst(), Configuration.class);
+        if (whiteBalanceSliders.isManaged()) {
+            c.setWhiteBalance(WhiteBalance.NEUTRAL);
+        }
         setConfig(c);
         int oldLedNumber = MainSingleton.getInstance().ledNumber;
         resetLedMatrix();
@@ -841,16 +840,14 @@ public class ColorCorrectionDialogController {
         testCanvas.getInteractionHandler().getSelectedLeds().clear();
         useHalfSaturation = false;
         halfFullSaturation.setValue(halfFullSaturation.getItems().getFirst());
-        resetSaturationValues();
-        resetLightnessValues();
-        resetHueValues();
-        hueMonitorSlider.setValue(0.0F);
+        c.setHueMap(initHSLMap());
+        initSaturationValues(c);
+        initLightnessValues(c);
+        initHueValues(c);
         whiteTemp.setValue(Constants.DEFAULT_WHITE_TEMP * 100);
         setWhiteTemperature();
-        MainSingleton.getInstance().config.setHueMap(initHSLMap());
-        GuiSingleton.getInstance().selectedChannel = Color.BLACK;
-        applyLabelClass(masterLabel, Constants.CSS_CLASS_LABEL);
-        manageHueSliderValue();
+        setPreviewSample(ColorCorrectionOptions.SAMPLE_SLIDER.neutral());
+        showPreview(Color.BLACK);
     }
 
     /**
@@ -864,12 +861,13 @@ public class ColorCorrectionDialogController {
     }
 
     /**
-     * Set new config
+     * Installs a configuration snapshot and refreshes the layout and white-balance controls.
      *
-     * @param c cloned config
+     * @param c configuration snapshot to restore
      */
     private void setConfig(Configuration c) {
         MainSingleton.getInstance().setConfig(c);
+        setWhiteBalanceControls(c.getWhiteBalance());
         settingsController.ledsConfigTabController.topLed.setText(String.valueOf(c.getTopLed()));
         settingsController.ledsConfigTabController.rightLed.setText(String.valueOf(c.getRightLed()));
         settingsController.ledsConfigTabController.bottomRightLed.setText(String.valueOf(c.getBottomRightLed()));
@@ -889,66 +887,6 @@ public class ColorCorrectionDialogController {
      */
     public void resetLedMatrix() {
         settingsController.resetLedMatrix();
-    }
-
-    /**
-     * Reset saturation values
-     */
-    private void resetSaturationValues() {
-        redSaturation.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.RED).setSaturation(0.0F);
-        yellowSaturation.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.YELLOW).setSaturation(0.0F);
-        greenSaturation.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.GREEN).setSaturation(0.0F);
-        cyanSaturation.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.CYAN).setSaturation(0.0F);
-        blueSaturation.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.BLUE).setSaturation(0.0F);
-        magentaSaturation.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.MAGENTA).setSaturation(0.0F);
-        saturation.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.MASTER).setSaturation(0.0F);
-    }
-
-    /**
-     * Reset lightness values
-     */
-    private void resetLightnessValues() {
-        redLightness.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.RED).setLightness(0.0F);
-        yellowLightness.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.YELLOW).setLightness(0.0F);
-        greenLightness.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.GREEN).setLightness(0.0F);
-        cyanLightness.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.CYAN).setLightness(0.0F);
-        blueLightness.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.BLUE).setLightness(0.0F);
-        magentaLightness.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.MAGENTA).setLightness(0.0F);
-        saturationLightness.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.MASTER).setLightness(0.0F);
-        greyChannel.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.GREY).setLightness(0.0F);
-    }
-
-    /**
-     * Reset hue values
-     */
-    private void resetHueValues() {
-        redHue.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.RED).setHue(0.0F);
-        yellowHue.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.YELLOW).setHue(0.0F);
-        greenHue.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.GREEN).setHue(0.0F);
-        cyanHue.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.CYAN).setHue(0.0F);
-        blueHue.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.BLUE).setHue(0.0F);
-        magentaHue.setValue(0.0F);
-        MainSingleton.getInstance().config.getHueMap().get(Enums.ColorEnum.MAGENTA).setHue(0.0F);
     }
 
     /**

@@ -23,13 +23,11 @@ package org.dpsoftware;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.LoggerContext;
-import javafx.application.Application;
-import javafx.application.Platform;
-import javafx.stage.Stage;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.dpsoftware.audio.AudioSingleton;
 import org.dpsoftware.config.*;
+import org.dpsoftware.grabber.ColorFloat;
 import org.dpsoftware.grabber.GrabberManager;
 import org.dpsoftware.grabber.GrabberSingleton;
 import org.dpsoftware.grabber.ImageProcessor;
@@ -48,15 +46,16 @@ import org.dpsoftware.utilities.CommonUtility;
 import org.dpsoftware.utilities.PropertiesLoader;
 import org.slf4j.LoggerFactory;
 
-import javax.swing.*;
 import java.awt.*;
 import java.io.File;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.util.*;
-import java.util.List;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Locale;
+import java.util.ResourceBundle;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -69,7 +68,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 @Slf4j
 @Getter
-public class FireflyLuciferin extends Application {
+public class FireflyLuciferin {
 
     private final ImageProcessor imageProcessor;
     private final GrabberManager grabberManager;
@@ -88,7 +87,9 @@ public class FireflyLuciferin extends Application {
     private int executorNumber;
 
     /**
-     * Constructor
+     * Load the active profile and prepare the capture, output and power management services.
+     * Desktop callers construct the application on the JavaFX thread because the first run
+     * may open the settings window.
      */
     public FireflyLuciferin() {
         PropertiesLoader propertiesLoader = new PropertiesLoader();
@@ -129,16 +130,15 @@ public class FireflyLuciferin extends Application {
         // Check if I'm the main program, if yes and multi monitor, spawn other guys
         NativeExecutor.spawnNewInstances();
         initThreadPool();
-        main.hostServices = this.getHostServices();
         powerSavingManager = new PowerSavingManager();
         powerSavingManager.setLastFrameTime(LocalDateTime.now());
         NativeExecutor.setHighPriorityThreads(main.getConfig().getThreadPriority());
     }
 
     /**
-     * Set brightness
+     * Sends the effective brightness to full firmware when night mode changes state.
      *
-     * @param tempNightMode previous value
+     * @param tempNightMode whether night mode was active before the check
      */
     private static void setNightBrightness(boolean tempNightMode) {
         MainSingleton main = MainSingleton.getInstance();
@@ -171,46 +171,54 @@ public class FireflyLuciferin extends Application {
     }
 
     /**
-     * Startup JavaFX context
+     * Prepare the configuration directory and start Firefly. A headless instance starts
+     * the shared services directly. Only the desktop launcher initializes JavaFX.
      *
-     * @param args startup args
+     * @param args command-line arguments accepted by {@link #manageStartupArgs(MainSingleton, String[])}
+     * @throws Exception if the application cannot start
      */
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         MainSingleton main = MainSingleton.getInstance();
         manageStartupArgs(main, args);
         moveToStandardDocsFolder();
-        NativeExecutor.createStartWMClass();
+        if (!main.isHeadlessMode()) {
+            NativeExecutor.createStartWMClass();
+        }
         StorageManager sm = new StorageManager();
         sm.deleteTempFiles();
         sm.createSystemdService();
-        launch(Objects.requireNonNull(args));
+        if (main.isHeadlessMode()) {
+            new FireflyLuciferin().start();
+        } else {
+            JavaFXStarter.launchDesktop(args);
+        }
     }
 
     /**
-     * Parse the startup arguments and apply the related side effects:
-     * a single h argument starts instance #1 with the default profile in headless mode,
-     * a restart lock argument makes the replacement wait for the previous process to exit,
-     * -h as third arg enables headless mode,
-     * args[0] is the instance number whoAmI and disables instance spawning,
-     * args[1] is the profile to use, defaults to the default profile.
+     * Wait for any previous instance named by a restart lock, then select the instance,
+     * profile and startup mode. An explicit instance number disables instance spawning.
+     * A saved startup profile takes precedence over the command-line profile.
+     * <p>
+     * A standalone {@code -h} selects instance 1 with the default profile. Headless mode
+     * also applies when {@code -h} follows the instance and profile or AWT reports no display.
      *
-     * @param main MainSingleton to set the parsed values on
-     * @param args startup arguments
+     * @param main application state that receives the resolved settings
+     * @param args optional restart lock followed by the startup arguments, or {@code null} for defaults
+     * @throws NumberFormatException if the supplied instance number is invalid
      */
     static void manageStartupArgs(MainSingleton main, String[] args) {
-        if (args != null && args.length == 1 && Constants.HEADLESS_ARG.equals(args[0])) {
-            // Launched with a single -h: start instance #1 with the default profile, headless.
-            args = new String[]{"1", LabelKey.DEFAULT, Constants.HEADLESS_ARG};
-        }
         if (args != null && args.length > 0 && NativeExecutor.isRestartLockArgument(args[0])) {
             NativeExecutor.waitForRestartLock(args[0]);
             args = Arrays.copyOfRange(args, 1, args.length);
         }
+        if (args != null && args.length == 1 && Constants.HEADLESS_ARG.equals(args[0])) {
+            args = new String[]{"1", LabelKey.DEFAULT, Constants.HEADLESS_ARG};
+        }
         JavaFXStarter.startupArgs = args;
-        if (java.awt.GraphicsEnvironment.isHeadless() || (args != null && args.length > 2 && Constants.HEADLESS_ARG.equals(args[2]))) {
-            log.info("Running in headless mode");
-            main.setHeadlessMode(true);
-            System.setProperty("glass.platform", "Headless");
+        boolean headlessRequested = args != null && args.length > 2 && Constants.HEADLESS_ARG.equals(args[2]);
+        main.setHeadlessMode(headlessRequested || GraphicsEnvironment.isHeadless());
+        if (main.isHeadlessMode()) {
+            log.info("Running in headless mode without the JavaFX toolkit");
         }
         if (args != null && args.length > 0) {
             main.whoAmI = Integer.parseInt(args[0]);
@@ -247,23 +255,38 @@ public class FireflyLuciferin extends Application {
     }
 
     /**
-     * Activate/deactivate night mode
+     * Evaluates the configured night mode schedule and updates the device on a state change.
      */
     public static void checkForNightMode() {
         MainSingleton main = MainSingleton.getInstance();
-        var tempNightMode = main.nightMode;
-        if (!(main.getConfig().getNightModeBrightness().equals(Constants.PERCENTAGE_OFF)) && main.getConfig().isToggleLed()) {
-            LocalTime from = LocalTime.now();
-            LocalTime to = LocalTime.now();
-            from = from.withHour(LocalTime.parse(main.getConfig().getNightModeFrom()).getHour());
-            from = from.withMinute(LocalTime.parse(main.getConfig().getNightModeFrom()).getMinute());
-            to = to.withHour(LocalTime.parse(main.getConfig().getNightModeTo()).getHour());
-            to = to.withMinute(LocalTime.parse(main.getConfig().getNightModeTo()).getMinute());
-            main.nightMode = (LocalTime.now().isAfter(from) || LocalTime.now().isBefore(to));
-            setNightBrightness(tempNightMode);
-        } else {
+        Configuration config = main.getConfig();
+        if (!config.isToggleLed()) {
             main.nightMode = false;
+            return;
         }
+        boolean previousNightMode = main.nightMode;
+        main.nightMode = !Constants.PERCENTAGE_OFF.equals(config.getNightModeBrightness())
+                && isWithinNightModeSchedule(LocalTime.now(),
+                LocalTime.parse(config.getNightModeFrom()), LocalTime.parse(config.getNightModeTo()));
+        setNightBrightness(previousNightMode);
+    }
+
+    /**
+     * Checks a daily schedule with an inclusive start and an exclusive end.
+     * A start after the end wraps past midnight. Matching times cover the entire day.
+     *
+     * @param now  local time to check
+     * @param from configured start time
+     * @param to   configured end time
+     * @return true when the local time falls within the schedule
+     */
+    static boolean isWithinNightModeSchedule(LocalTime now, LocalTime from, LocalTime to) {
+        boolean atOrAfterStart = !now.isBefore(from);
+        boolean beforeEnd = now.isBefore(to);
+        if (from.isBefore(to)) {
+            return atOrAfterStart && beforeEnd;
+        }
+        return atOrAfterStart || beforeEnd;
     }
 
     /**
@@ -301,17 +324,13 @@ public class FireflyLuciferin extends Application {
     }
 
     /**
-     * Create one fast consumer and many producers.
+     * Start the configured network services, device connections, capture workers and scheduled tasks.
+     * The primary instance always starts the web interface in headless mode.
+     *
+     * @throws Exception if the user interface or capture workers cannot start
      */
-    @Override
-    public void start(Stage stage) throws Exception {
+    void start() throws Exception {
         MainSingleton main = MainSingleton.getInstance();
-        // Tray operation must not depend on opening the settings window first.
-        Platform.setImplicitExit(false);
-        // Gnome 3 doesn't like this
-        if (!main.isHeadlessMode() && !NativeExecutor.isLinux()) {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        }
         scheduleCheckForNightMode();
         configureStartupLogging();
         if (main.whoAmI == 1) {
@@ -363,9 +382,9 @@ public class FireflyLuciferin extends Application {
         if (!main.getConfig().isMqttEnable() && !main.getConfig().isFullFirmware()) {
             serialManager.manageSolidLed();
         }
-        scheduleBackgroundTasks(stage);
+        scheduleBackgroundTasks();
         // Preload main dialog that requires 1.8s to laod the FXML (more or less on a 13900K CPU)
-        if (NativeExecutor.isSystemTraySupported() && !main.isHeadlessMode()) {
+        if (!main.isHeadlessMode() && NativeExecutor.isSystemTraySupported()) {
             main.guiManager.showSettingsDialog(true);
         }
         NativeExecutor.setSimdAvxInstructions();
@@ -426,34 +445,17 @@ public class FireflyLuciferin extends Application {
     }
 
     /**
-     * Schedule background tasks
+     * Applies the same white balance and peak limit to each independently quantized strip.
      *
-     * @param stage main stage
+     * @param leds quantized colors for one output
+     * @param config profile containing the output corrections
+     * @param brightness brightness sent to the firmware
+     * @return the corrected RGB frame, retaining the original array when possible
      */
-    @SuppressWarnings("all")
-    private void scheduleBackgroundTasks(Stage stage) {
-        MainSingleton main = MainSingleton.getInstance();
-        // Wayland only, create a task that pings Glow Worm device every 2 seconds, this is needed because wayland stops sending
-        // updates to the device when the image on the screen is still.
-        if (!main.isHeadlessMode() && NativeExecutor.isWayland()) {
-            ScheduledExecutorService waylandScheduledExecutorService = Executors.newScheduledThreadPool(1);
-            Runnable waylandTask = () -> {
-                if (main.RUNNING && main.FPS_PRODUCER == 0
-                        && main.lastLedColor != null && main.lastLedColor.length > 0) {
-                    Collections.reverse(Arrays.asList(main.lastLedColor));
-                    main.offerKeepaliveFrame(main.lastLedColor);
-                }
-            };
-            waylandScheduledExecutorService.scheduleAtFixedRate(waylandTask, 0, 200, TimeUnit.MILLISECONDS);
-        }
-        NativeExecutor.addShutdownHook();
-        if (!main.getConfig().isMultiScreenSingleDevice() || CommonUtility.isSingleDeviceMainInstance()) {
-            powerSavingManager.addPowerSavingTask();
-        }
-        if (main.getConfig().getNightLight() != null && main.getConfig().getNightLight().equals(Enums.NightLight.AUTO.getBaseI18n())) {
-            GrabberSingleton.getInstance().getNightLightExecutor().scheduleAtFixedRate(GrabberSingleton.getInstance().getNightLightTask(), 0, 5, TimeUnit.SECONDS);
-        }
-        ProfileManager.getInstance().manageExecProfiles();
+    public static Color[] correctOutputColors(Color[] leds, Configuration config, int brightness) {
+        Color[] corrected = config.getWhiteBalance().apply(leds, ImageProcessor.effectiveGamma(config));
+        float peak = config.getBrightnessLimiter();
+        return peak < 1.0f ? capFrameBrightness(corrected, config.isEnableLDR() ? 255 : brightness, peak) : corrected;
     }
 
     /**
@@ -512,40 +514,117 @@ public class FireflyLuciferin extends Application {
     }
 
     /**
-     * Send color stream to the microcontroller
-     * using DPsoftware Checksum
+     * Limits colors whose brightest channel would exceed the peak after device brightness is applied.
+     * Each clipped color keeps its RGB proportions.
      *
-     * @param leds array of LEDs containing the average color to display on the LED
+     * @param leds       original frame colors
+     * @param brightness brightness that the firmware applies, from 0 to 255
+     * @param peak       maximum output brightness as a fraction of full brightness
+     * @return frame colors with the peak limit applied where needed
      */
-    private void sendColors(Color[] leds) throws IOException {
+    static Color[] capFrameBrightness(Color[] leds, int brightness, float peak) {
+        float maxOutput = peak * 255;
+        if (brightness <= maxOutput) {
+            return leds;
+        }
+        int maxChannel = (int) (maxOutput * 255 / brightness);
+        Color[] capped = leds.clone();
+        for (int i = 0; i < capped.length; i++) {
+            Color color = leds[i];
+            int brightest = Math.max(color.getRed(), Math.max(color.getGreen(), color.getBlue()));
+            if (brightest > maxChannel) {
+                capped[i] = new Color(color.getRed() * maxChannel / brightest,
+                        color.getGreen() * maxChannel / brightest, color.getBlue() * maxChannel / brightest);
+            }
+        }
+        return capped;
+    }
+
+    /**
+     * Returns the brightness sent with a frame, including an active audio override.
+     *
+     * @return brightness in the firmware's 0–255 range
+     */
+    private static int getFrameBrightness() {
+        int audioBrightness = AudioSingleton.getInstance().AUDIO_BRIGHTNESS;
+        return audioBrightness == 255 ? CommonUtility.getNightBrightness() : audioBrightness;
+    }
+
+    /**
+     * Register the shutdown hook and schedule power saving, night light and profile checks.
+     * Only desktop sessions on Wayland need the periodic keepalive frames.
+     */
+    @SuppressWarnings("all")
+    private void scheduleBackgroundTasks() {
         MainSingleton main = MainSingleton.getInstance();
-        if (!Enums.PowerSaving.DISABLED.equals(LocalizedEnum.fromBaseStr(Enums.PowerSaving.class, main.getConfig().getPowerSaving()))) {
+        // Wayland can stop delivering frames when the image is still.
+        if (!main.isHeadlessMode() && NativeExecutor.isWayland()) {
+            ScheduledExecutorService waylandScheduledExecutorService = Executors.newScheduledThreadPool(1);
+            Runnable waylandTask = () -> {
+                if (main.RUNNING && main.FPS_PRODUCER == 0) {
+                    main.offerKeepaliveFrame();
+                }
+            };
+            waylandScheduledExecutorService.scheduleAtFixedRate(waylandTask, 0, 200, TimeUnit.MILLISECONDS);
+        }
+        NativeExecutor.addShutdownHook();
+        if (!main.getConfig().isMultiScreenSingleDevice() || CommonUtility.isSingleDeviceMainInstance()) {
+            powerSavingManager.addPowerSavingTask();
+        }
+        if (main.getConfig().getNightLight() != null && main.getConfig().getNightLight().equals(Enums.NightLight.AUTO.getBaseI18n())) {
+            GrabberSingleton.getInstance().getNightLightExecutor().scheduleAtFixedRate(GrabberSingleton.getInstance().getNightLightTask(), 0, 5, TimeUnit.SECONDS);
+        }
+        ProfileManager.getInstance().manageExecProfiles();
+    }
+
+    /**
+     * Sends a frame without changing the capture order retained for Wayland replays.
+     * UDP sends the full strip directly to the binary encoder. Only MQTT builds text chunks.
+     * USB and UDP frames count toward consumer FPS after a successful primary write.
+     *
+     * @param frame primary colors and optional satellite samples in capture order
+     * @throws IOException if the serial frame cannot be written
+     * @throws IllegalArgumentException if a UDP frame exceeds the GlowStream wire limits
+     */
+    private void sendColors(MainSingleton.LedFrame frame) throws IOException {
+        MainSingleton main = MainSingleton.getInstance();
+        Configuration config = main.getConfig();
+        Color[] leds = frame.colors();
+        ColorFloat[] satelliteSource = frame.satelliteSource();
+        if (!Enums.PowerSaving.DISABLED.equals(LocalizedEnum.fromBaseStr(Enums.PowerSaving.class, config.getPowerSaving()))) {
             if (powerSavingManager.isUnlockCheckLedDuplication()) {
                 powerSavingManager.setUnlockCheckLedDuplication(false);
                 powerSavingManager.checkForLedDuplication(leds);
             }
             if (powerSavingManager.isShutDownLedStrip() || powerSavingManager.isScreenSaverRunning()) {
-                Arrays.fill(leds, new Color(0, 0, 0));
+                leds = new Color[leds.length];
+                Arrays.fill(leds, Color.BLACK);
+                if (satelliteSource != null) {
+                    satelliteSource = new ColorFloat[leds.length];
+                    Arrays.fill(satelliteSource, ColorFloat.BLACK);
+                }
             }
         }
-        if (Enums.Orientation.CLOCKWISE.equals((LocalizedEnum.fromBaseStr(Enums.Orientation.class, main.getConfig().getOrientation())))) {
-            Collections.reverse(Arrays.asList(leds));
+        boolean clockwise = Enums.Orientation.CLOCKWISE.equals(LocalizedEnum.fromBaseStr(Enums.Orientation.class, config.getOrientation()));
+        if (clockwise || config.getLedStartOffset() > 0) {
+            leds = leds.clone();
+            var strip = Arrays.asList(leds);
+            if (clockwise) Collections.reverse(strip);
+            if (config.getLedStartOffset() > 0) Collections.rotate(strip, -config.getLedStartOffset());
         }
-        if (main.getConfig().getLedStartOffset() > 0) {
-            List<Color> tempList = new ArrayList<>();
-            List<Color> tempListHead = Arrays.asList(leds).subList(main.getConfig().getLedStartOffset(), leds.length);
-            List<Color> tempListTail = Arrays.asList(leds).subList(0, main.getConfig().getLedStartOffset());
-            tempList.addAll(tempListHead);
-            tempList.addAll(tempListTail);
-            leds = tempList.toArray(leds);
-        }
-        int i = 0;
-        if (leds != null && leds[0] != null) {
-            if (main.getConfig().isFullFirmware() && main.getConfig().isWirelessStream()) {
-                // Single part stream
+        if (leds.length > 0 && leds[0] != null) {
+            boolean wireless = config.isFullFirmware() && config.isWirelessStream();
+            boolean udp = wireless && Enums.StreamType.UDP.getStreamType().equals(config.getStreamType());
+            float peak = config.getBrightnessLimiter();
+            int brightness = udp || (peak < 1.0f && !config.isEnableLDR()) ? getFrameBrightness() : 255;
+            leds = correctOutputColors(leds, config, brightness);
+            if (udp) {
+                if (!NetworkManager.streamUdp(leds, brightness, satelliteSource)) return;
+            } else if (wireless) {
+                int i = 0;
                 if (main.ledNumber < Constants.FIRST_CHUNK || !Constants.JSON_STREAM) {
                     sendChunck(i, leds, 1);
-                } else { // Multi part stream
+                } else {
                     // First Chunk
                     i = sendChunck(i, leds, 1);
                     // Second Chunk
@@ -559,20 +638,20 @@ public class FireflyLuciferin extends Application {
                         sendChunck(i, leds, 4);
                     }
                 }
-            } else {
-                serialManager.sendColorsViaUSB(leds);
+            } else if (!serialManager.sendColorsViaUSB(leds)) {
+                return;
             }
         }
         main.FPS_CONSUMER_COUNTER++;
     }
 
     /**
-     * Send single chunk to MQTT topic
+     * Formats and publishes a single text chunk to the MQTT stream topic.
      *
-     * @param i           index
-     * @param leds        LEDs array to send
-     * @param chunkNumber chunk number
-     * @return index of the remaining leds to send
+     * @param i           index of the first LED to send
+     * @param leds        colors in strip order
+     * @param chunkNumber one-based MQTT chunk number
+     * @return index of the first LED after the chunk
      */
     int sendChunck(int i, Color[] leds, int chunkNumber) {
         int firstChunk = Constants.FIRST_CHUNK;
@@ -584,7 +663,7 @@ public class FireflyLuciferin extends Application {
             ledStr.append(Constants.STREAM);
         } else {
             ledStr.append(ledNum).append(",");
-            ledStr.append((AudioSingleton.getInstance().AUDIO_BRIGHTNESS == 255 ? CommonUtility.getNightBrightness() : AudioSingleton.getInstance().AUDIO_BRIGHTNESS)).append(",");
+            ledStr.append(getFrameBrightness()).append(",");
             firstChunk = Constants.MAX_CHUNK;
         }
         switch (chunkNumber) {
@@ -622,41 +701,42 @@ public class FireflyLuciferin extends Application {
             ledStr.append(".");
             NetworkManager.stream(ledStr.toString().replace(",.", "") + "]}");
         } else {
-            NetworkManager.streamColors(leds, ledStr);
+            NetworkManager.stream(ledStr.append("0").toString());
         }
         return i;
     }
 
     /**
-     * Fast consumer
+     * Sends the newest complete frame, preserving its original order for keepalives.
+     *
+     * @throws InterruptedException if interrupted while waiting for the next frame
+     * @throws IOException if a serial write fails
      */
     @SuppressWarnings("InfiniteLoopStatement")
     void consume() throws InterruptedException, IOException {
-        boolean isWayland = NativeExecutor.isWayland();
         boolean multiMonitorLedStripOrdering = false;
         MainSingleton main = MainSingleton.getInstance();
         while (true) {
-            Color[] colorArray = main.sharedQueue.take();
-            if (isWayland) main.lastLedColor = colorArray;
+            MainSingleton.LedFrame frame = main.sharedQueue.take();
             if (main.RUNNING) {
                 if (CommonUtility.isSingleDeviceMultiScreen()) {
-                    if (colorArray.length == NetworkSingleton.getInstance().totalLedNum) {
+                    if (frame.colors().length == NetworkSingleton.getInstance().totalLedNum) {
                         if (NetworkSingleton.getInstance().isLedOrderRequired()) {
                             if (!multiMonitorLedStripOrdering) {
                                 multiMonitorLedStripOrdering = true;
                                 log.info("Using custom ordering");
                             }
-                            NetworkSingleton.getInstance().orderArray(colorArray);
+                            frame = NetworkSingleton.getInstance().orderFrame(frame);
                         } else {
                             if (multiMonitorLedStripOrdering) {
                                 multiMonitorLedStripOrdering = false;
                                 log.info("Using normal ordering");
                             }
                         }
-                        sendColors(colorArray);
+                        sendColors(frame);
                     }
-                } else if (colorArray.length == main.ledNumber) {
-                    sendColors(colorArray);
+                } else if (frame.colors().length == main.ledNumber) {
+                    sendColors(frame);
                 }
             }
         }

@@ -21,21 +21,31 @@
 */
 package org.dpsoftware.grabber;
 
+import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
+import org.dpsoftware.config.WhiteBalance;
+import org.dpsoftware.gui.GuiSingleton;
+import org.dpsoftware.gui.TestCanvas;
 import org.dpsoftware.gui.controllers.ColorCorrectionDialogController;
+import org.dpsoftware.gui.controllers.options.ColorCorrectionOptions;
+import org.dpsoftware.gui.tc.RleVisualMapHandler;
 import org.dpsoftware.lut.CubeLutToneMap;
+import org.dpsoftware.utilities.ColorUtilities;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import java.awt.*;
+import java.awt.image.BufferedImage;
+import java.util.LinkedHashMap;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Unit tests for the pure-math color correction methods in {@link ImageProcessor}.
@@ -64,6 +74,89 @@ class ImageProcessorColorTest {
     @AfterEach
     void tearDown() {
         mockedMainSingleton.close();
+    }
+
+    /**
+     * Checks the same desktop pixels before, during and after calibration, including the cached
+     * canvas, live preview and RLE overlay. Only the visible test tiles exclude the black gap.
+     */
+    @Test
+    void testTileBordersAreExcludedOnlyWhileThePatternIsVisible() {
+        Configuration config = mockedInstance.config;
+        config.setCaptureMethod(Configuration.CaptureMethod.CPU.name());
+        config.setScreenResX(1920);
+        config.setScreenResY(1080);
+        config.setOsScaling(100);
+        config.setAutoDetectBlackBars(false);
+        config.setHueMap(ColorCorrectionDialogController.initHSLMap());
+        var screen = new BufferedImage(1920, 1080, BufferedImage.TYPE_INT_RGB);
+        var graphics = screen.createGraphics();
+        graphics.setColor(Color.WHITE);
+        graphics.fillRect(13, 23, 77, 57);
+        graphics.dispose();
+        var tile = new LEDCoordinate(10, 20, 80, 60, false, "Top");
+        var canvas = new TestCanvas();
+        var overlay = new RleVisualMapHandler(canvas);
+        canvas.setRleVisualMapHandler(overlay);
+        var gui = new GuiSingleton();
+        var grabber = new GrabberSingleton();
+        grabber.ledMatrix = new LinkedHashMap<>();
+        grabber.ledMatrix.put(1, tile);
+        try (var guiMock = Mockito.mockStatic(GuiSingleton.class);
+             var grabberMock = Mockito.mockStatic(GrabberSingleton.class)) {
+            guiMock.when(GuiSingleton::getInstance).thenReturn(gui);
+            grabberMock.when(GrabberSingleton::getInstance).thenReturn(grabber);
+            int whiteSum = 77 * 57 * 255;
+            ColorFloat fullZone = ImageProcessor.correctColors(whiteSum, whiteSum, whiteSum, 80 * 60, true);
+            assertEquals(fullZone, ImageProcessor.getColors(null, screen)[0]);
+            gui.testCanvas = canvas;
+            assertEquals(fullZone, ImageProcessor.getColors(null, screen)[0]);
+            canvas.setCaptureWindowVisible(true);
+            Color white = ImageProcessor.getColors(null, screen)[0].toColor();
+            assertEquals(Color.WHITE, white);
+            for (boolean highlights : new boolean[]{false, true}) {
+                assertEquals(new Color(255, 255, 230), new WhiteBalance(100, 100, 90, highlights).apply(white, 2.2));
+            }
+            gui.setShowLiveCapture(true);
+            assertEquals(fullZone, ImageProcessor.getColors(null, screen)[0]);
+            gui.setShowLiveCapture(false);
+            overlay.setRleOverlayOnlyMode(true);
+            assertEquals(fullZone, ImageProcessor.getColors(null, screen)[0]);
+            overlay.setRleOverlayOnlyMode(false);
+            canvas.setCaptureWindowVisible(false);
+            assertEquals(fullZone, ImageProcessor.getColors(null, screen)[0]);
+        }
+    }
+
+    /**
+     * Checks the 4K desktop at 125 percent scaling with a quarter-resolution GStreamer frame.
+     * The same scratch rectangle serves every LED and is only needed for a visible pattern.
+     */
+    @Test
+    void testTileSamplingMapsCanvasPixelsToTheResampledFrame() {
+        Configuration config = mockedInstance.config;
+        config.setCaptureMethod(Configuration.CaptureMethod.DDUPL_DX12.name());
+        config.setScreenResX(3840);
+        config.setScreenResY(2160);
+        config.setOsScaling(125);
+        GuiSingleton gui = new GuiSingleton();
+        gui.testCanvas = new TestCanvas();
+        gui.testCanvas.setCaptureWindowVisible(true);
+        try (var guiMock = Mockito.mockStatic(GuiSingleton.class)) {
+            guiMock.when(GuiSingleton::getInstance).thenReturn(gui);
+            var tile = new LEDCoordinate(2208, 1988, 96, 172, false, "Bottom right");
+            var sampling = TestImageSampling.forFrame(config, 960, 540);
+            Rectangle bounds = sampling.interior(tile);
+            assertEquals(new Rectangle(555, 500, 19, 38), bounds);
+            var small = new LEDCoordinate(3828, 2148, 12, 12, false, "Bottom right");
+            assertSame(bounds, sampling.interior(small));
+            assertEquals(new Rectangle(959, 539, 1, 1), bounds);
+            gui.testCanvas.setCaptureWindowVisible(false);
+            assertNull(TestImageSampling.forFrame(config, 960, 540));
+            gui.testCanvas.setCaptureWindowVisible(true);
+            config.setCaptureMethod(Configuration.CaptureMethod.WIN_USB_VIDEO.name());
+            assertNull(TestImageSampling.forFrame(config, 960, 540));
+        }
     }
 
     @Test
@@ -222,7 +315,90 @@ class ImageProcessorColorTest {
         assertEquals(input.b(), result.b(), 5.0f);
     }
 
-    // --- adjustWhiteBalance ---
+    /**
+     * Checks that toggling highlight-only correction preserves the 50 percent gray sample at neutral gains.
+     *
+     * @param automatic     whether to use the adaptive gamma of 1.8 instead of the fixed gamma of 2.2
+     * @param expectedWhite expected white LED value after gamma correction
+     */
+    @ParameterizedTest
+    @CsvSource({"false,56", "true,74"})
+    void neutralWhiteBalanceKeepsMidGrayPreviewStable(boolean automatic, int expectedWhite) {
+        mockedInstance.config.setBrightness(255);
+        mockedInstance.config.setColorMode(2);
+        mockedInstance.config.setEnableAutomaticGamma(automatic);
+        Color sample = ColorCorrectionOptions.sliderSampleColor(ColorCorrectionOptions.SAMPLE_GRAY_START + 50, 1.0F);
+        long previous = ImageProcessor.currentGammaAtomic.getAndSet(Double.doubleToLongBits(1.8));
+        try {
+            for (boolean highlightsOnly : new boolean[]{false, true}) {
+                mockedInstance.config.setWhiteBalance(new WhiteBalance(100, 100, 100, highlightsOnly));
+                var preview = ColorUtilities.calculateRgbMode(sample.getRed(), sample.getGreen(), sample.getBlue());
+                assertArrayEquals(new int[]{0, 0, 0, expectedWhite},
+                        new int[]{preview.getRed(), preview.getGreen(), preview.getBlue(), preview.getWhite()});
+            }
+        } finally {
+            ImageProcessor.currentGammaAtomic.set(previous);
+        }
+    }
+
+    /**
+     * Checks that both white-balance modes use the same gamma before applying their respective gains.
+     */
+    @Test
+    void whiteBalancePreviewAppliesGammaBeforeGlobalAndHighlightCorrection() {
+        mockedInstance.config.setBrightness(255);
+        mockedInstance.config.setColorMode(2);
+        mockedInstance.config.setWhiteBalance(new WhiteBalance(100, 92, 100));
+        var global = ColorUtilities.calculateRgbMode(230, 230, 230);
+        assertArrayEquals(new int[]{16, 0, 16, 187},
+                new int[]{global.getRed(), global.getGreen(), global.getBlue(), global.getWhite()});
+
+        mockedInstance.config.setWhiteBalance(new WhiteBalance(100, 92, 100, true));
+        var threshold = ColorUtilities.calculateRgbMode(204, 204, 204);
+        assertEquals(156, threshold.getWhite());
+        var highlights = ColorUtilities.calculateRgbMode(230, 230, 230);
+        assertArrayEquals(new int[]{10, 0, 10, 193},
+                new int[]{highlights.getRed(), highlights.getGreen(), highlights.getBlue(), highlights.getWhite()});
+    }
+
+    /**
+     * Checks that an adaptive gamma change affects both the preview sample and the highlight threshold.
+     */
+    @Test
+    void highlightPreviewUsesTheCurrentAdaptiveGamma() {
+        mockedInstance.config.setBrightness(255);
+        mockedInstance.config.setEnableAutomaticGamma(true);
+        mockedInstance.config.setWhiteBalance(new WhiteBalance(100, 92, 100, true));
+        long previous = ImageProcessor.currentGammaAtomic.getAndSet(Double.doubleToLongBits(1.8));
+        try {
+            assertEquals(171, ColorUtilities.calculateRgbMode(204, 204, 204).getGreen());
+            assertEquals(202, ColorUtilities.calculateRgbMode(230, 230, 230).getGreen());
+        } finally {
+            ImageProcessor.currentGammaAtomic.set(previous);
+        }
+    }
+
+    /**
+     * Checks that the preview scales RGB before computing the white channel for each firmware color mode.
+     *
+     * @param mode  firmware color mode code
+     * @param red   expected red output at full brightness
+     * @param green expected green output at full brightness
+     * @param blue  expected blue output at full brightness
+     * @param white expected white output at full brightness
+     */
+    @ParameterizedTest
+    @CsvSource({"1,255,235,255,0", "2,20,0,20,235", "3,255,235,255,235", "4,255,235,255,0", "5,255,235,255,0"})
+    void whiteBalancePreviewUsesCorrectedRgbBeforeExtractingWhite(int mode, int red, int green, int blue, int white) {
+        mockedInstance.config.setBrightness(255);
+        mockedInstance.config.setColorMode(mode);
+        mockedInstance.config.setWhiteBalance(new WhiteBalance(100, 92, 100));
+
+        var result = ColorUtilities.calculateRgbMode(255, 255, 255);
+
+        assertArrayEquals(new int[]{red, green, blue, white},
+                new int[]{result.getRed(), result.getGreen(), result.getBlue(), result.getWhite()});
+    }
 
     @Test
     void adjustWhiteBalance_warmerTemperatureIncreasesRed() {
@@ -321,6 +497,41 @@ class ImageProcessorColorTest {
         assertEquals(150f, avg.r(), 1.0f);
         assertEquals(125f, avg.g(), 1.0f);
         assertEquals(125f, avg.b(), 1.0f);
+    }
+
+    /**
+     * Checks every cached offset against the original golden-ratio rounding sequence,
+     * including fractional channels close to black and the upper channel limit.
+     */
+    @Test
+    void cachedOffsetsPreserveTheOriginalDitheringSequence() {
+        ColorFloat color = new ColorFloat(0.57705307f, 0.30644357f, 254.12559f);
+        for (int i = 0; i < 65535; i++) {
+            float offset = (float) ((i + 1) * 0.618033988749895 % 1.0) - 0.5f;
+            Color expected = new ColorFloat(color.r() + offset, color.g() + offset, color.b() + offset).toColor();
+            assertEquals(expected, color.toDitheredColor(i));
+        }
+    }
+
+    /**
+     * Checks neutral output, repeated rounding, black and white endpoints, and the
+     * average light level of dark gray across a hundred physical LEDs.
+     */
+    @Test
+    void ditheringKeepsGrayNeutralAndStableAcrossFrames() {
+        ColorFloat gray = new ColorFloat(0.43f, 0.43f, 0.43f);
+        ColorFloat white = new ColorFloat(255, 255, 255);
+        int total = 0;
+        for (int i = 0; i < 100; i++) {
+            assertEquals(Color.BLACK, ColorFloat.BLACK.toDitheredColor(i));
+            assertEquals(Color.WHITE, white.toDitheredColor(i));
+            Color actual = gray.toDitheredColor(i);
+            assertEquals(actual.getRed(), actual.getGreen());
+            assertEquals(actual.getGreen(), actual.getBlue());
+            assertEquals(actual, gray.toDitheredColor(i));
+            total += actual.getRed();
+        }
+        assertEquals(0.43, total / 100.0, 0.01);
     }
 
     // --- gammaCorrection ---

@@ -74,11 +74,11 @@ public class GetInfoTool extends AbstractMcpTool {
     }
 
     /**
-     * Execute the tool by snapshotting the current runtime statistics on the FX thread.
+     * Take a snapshot of the current runtime statistics.
      *
      * @param arguments unused, retained for interface compatibility
      * @return a text result containing the JSON representation of runtime statistics
-     * @throws Exception if execution on the FX thread fails
+     * @throws Exception if the statistics query fails, times out or cannot be serialized
      */
     @Override
     public ObjectNode execute(JsonNode arguments) throws Exception {

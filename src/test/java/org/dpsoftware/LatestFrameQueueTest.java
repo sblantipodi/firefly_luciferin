@@ -21,6 +21,10 @@
 */
 package org.dpsoftware;
 
+import org.dpsoftware.config.Configuration;
+import org.dpsoftware.config.Enums;
+import org.dpsoftware.grabber.ColorFloat;
+import org.dpsoftware.gui.elements.Satellite;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -32,8 +36,49 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(10)
 class LatestFrameQueueTest {
+    /**
+     * Checks that an unchanged Wayland capture follows live dithering toggles,
+     * including the samples used to render UDP satellites.
+     */
     @Test
-    void slowConsumerReceivesNewestFrameAndKeepaliveCannotReplaceIt() throws Exception {
+    void waylandKeepaliveUsesLiveDitheringSetting() {
+        MainSingleton main = new MainSingleton();
+        main.sharedQueue = new LinkedBlockingQueue<>(1);
+        main.config = new Configuration();
+        main.config.setFullFirmware(true);
+        main.config.setWirelessStream(true);
+        main.config.setStreamType(Enums.StreamType.UDP.getStreamType());
+        main.config.getSatellites().put("satellite", new Satellite());
+        ColorFloat dim = new ColorFloat(0.4f, 0.4f, 0.4f);
+        ColorFloat[] samples = {dim, dim};
+        Color[] rounded = {Color.BLACK, Color.BLACK};
+        main.offerLatestFrame(MainSingleton.LedFrame.fromCapture(samples, main.config, true));
+        assertArrayEquals(rounded, main.sharedQueue.remove().colors());
+        samples[0] = ColorFloat.BLACK;
+
+        main.config.setDithering(true);
+        assertTrue(main.offerKeepaliveFrame());
+        MainSingleton.LedFrame dithered = main.sharedQueue.remove();
+        assertArrayEquals(new Color[]{new Color(1, 1, 1), Color.BLACK}, dithered.colors());
+        assertArrayEquals(new ColorFloat[]{dim, dim}, dithered.satelliteSource());
+        assertSame(dithered.replaySource(), dithered.satelliteSource());
+        assertTrue(main.offerKeepaliveFrame());
+        assertSame(dithered, main.sharedQueue.remove());
+
+        main.config.setDithering(false);
+        assertTrue(main.offerKeepaliveFrame());
+        MainSingleton.LedFrame reset = main.sharedQueue.remove();
+        assertArrayEquals(rounded, reset.colors());
+        assertNull(reset.satelliteSource());
+    }
+
+    /**
+     * Checks that keepalives use the newest published frame and cannot displace pending output.
+     *
+     * @throws InterruptedException if interrupted while polling the queue
+     */
+    @Test
+    void slowConsumerReceivesNewestFrameAndKeepaliveCannotReplaceIt() throws InterruptedException {
         MainSingleton main = new MainSingleton();
         main.sharedQueue = new LinkedBlockingQueue<>(1);
         Color[] old = {Color.RED};
@@ -41,14 +86,25 @@ class LatestFrameQueueTest {
         main.offerLatestFrame(old);
         main.offerLatestFrame(new Color[]{Color.GREEN});
         main.offerLatestFrame(newest);
-        assertFalse(main.offerKeepaliveFrame(old));
-        assertSame(newest, main.sharedQueue.poll(1, TimeUnit.SECONDS));
+        assertFalse(main.offerKeepaliveFrame());
+        assertSame(newest, main.sharedQueue.poll(1, TimeUnit.SECONDS).colors());
         assertTrue(main.sharedQueue.isEmpty());
-        assertTrue(main.offerKeepaliveFrame(old));
+        assertTrue(main.offerKeepaliveFrame());
+        assertSame(newest, main.sharedQueue.remove().colors());
+        main.offerLatestFrame(old);
+        main.sharedQueue.remove();
+        assertTrue(main.offerKeepaliveFrame());
         main.offerLatestFrame(newest);
-        assertSame(newest, main.sharedQueue.poll());
+        assertSame(newest, main.sharedQueue.remove().colors());
+        main.clearFrames();
+        assertFalse(main.offerKeepaliveFrame());
     }
 
+    /**
+     * Verifies that concurrent publishers keep at most one frame and the last publication wins.
+     *
+     * @throws Exception if a producer fails or the consumer is interrupted
+     */
     @Test
     void concurrentProducersStayBoundedAndFinalPublicationWins() throws Exception {
         MainSingleton main = new MainSingleton();
@@ -71,6 +127,6 @@ class LatestFrameQueueTest {
         Color[] newest = {Color.BLUE};
         main.offerLatestFrame(newest);
         assertEquals(1, main.sharedQueue.size());
-        assertSame(newest, main.sharedQueue.take());
+        assertSame(newest, main.sharedQueue.take().colors());
     }
 }

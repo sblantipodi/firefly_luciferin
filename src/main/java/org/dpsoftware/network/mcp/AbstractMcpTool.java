@@ -26,6 +26,8 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import javafx.application.Platform;
 import lombok.extern.slf4j.Slf4j;
+import org.dpsoftware.MainSingleton;
+import org.dpsoftware.gui.GuiManager;
 
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -38,7 +40,7 @@ import java.util.concurrent.TimeoutException;
 @Slf4j
 public abstract class AbstractMcpTool implements McpTool {
 
-    private static final int FX_OPERATION_TIMEOUT_SECONDS = 3;
+    private static final int OPERATION_TIMEOUT_SECONDS = 3;
 
     protected final ObjectMapper objectMapper;
 
@@ -74,19 +76,20 @@ public abstract class AbstractMcpTool implements McpTool {
     }
 
     /**
-     * Execute a callable on the JavaFX application thread, waiting up to 3 seconds for completion.
+     * Run immediately on the JavaFX application thread if already there. Otherwise queue the
+     * operation on the desktop or headless worker and wait up to three seconds for its result.
      *
      * @param <T>      the return type of the callable
-     * @param callable the code to run on the FX thread
-     * @return the result returned by the callable
-     * @throws Exception if the callable throws or if the operation times out
+     * @param callable the operation on shared application state
+     * @return the result of the operation
+     * @throws Exception if the operation fails, the wait is interrupted or the timeout expires
      */
     protected <T> T runOnFxThread(Callable<T> callable) throws Exception {
-        if (Platform.isFxApplicationThread()) {
+        if (!MainSingleton.getInstance().isHeadlessMode() && Platform.isFxApplicationThread()) {
             return callable.call();
         }
         CompletableFuture<T> future = new CompletableFuture<>();
-        Platform.runLater(() -> {
+        GuiManager.runLater(() -> {
             try {
                 future.complete(callable.call());
             } catch (Exception e) {
@@ -94,9 +97,9 @@ public abstract class AbstractMcpTool implements McpTool {
             }
         });
         try {
-            return future.get(FX_OPERATION_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            return future.get(OPERATION_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
-            log.warn("MCP JavaFX operation timed out");
+            log.warn("MCP operation timed out");
             throw e;
         }
     }

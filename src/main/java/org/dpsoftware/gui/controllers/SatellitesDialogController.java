@@ -30,7 +30,6 @@ import javafx.scene.control.Button;
 import javafx.scene.control.TextField;
 import javafx.scene.input.InputEvent;
 import javafx.util.Callback;
-import lombok.extern.slf4j.Slf4j;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
@@ -50,7 +49,6 @@ import java.util.Map;
 /**
  * Satellite manager dialog controller
  */
-@Slf4j
 public class SatellitesDialogController {
 
     @FXML
@@ -191,14 +189,15 @@ public class SatellitesDialogController {
             @Override
             protected void updateItem(Hyperlink item, boolean empty) {
                 super.updateItem(item, empty);
-                final Hyperlink link;
-                if (!empty) {
+                if (empty || getTableRow() == null || getTableRow().getItem() == null) {
+                    setText(null);
+                    setGraphic(null);
+                } else {
                     Satellite glowWormDevice = getTableRow().getItem();
-                    if (glowWormDevice != null) {
-                        link = new Hyperlink(item != null ? item.getText() : glowWormDevice.getDeviceIp());
-                        link.setOnAction(_ -> MainSingleton.getInstance().guiManager.surfToURL(Constants.HTTP + getTableRow().getItem().getDeviceIp()));
-                        setGraphic(link);
-                    }
+                    Hyperlink link = new Hyperlink(item != null ? item.getText() : glowWormDevice.getDeviceIp());
+                    link.setOnAction(_ -> MainSingleton.getInstance().guiManager.surfToURL(Constants.HTTP + glowWormDevice.getDeviceIp()));
+                    setText(null);
+                    setGraphic(link);
                 }
             }
         });

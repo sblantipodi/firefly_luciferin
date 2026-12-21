@@ -24,6 +24,8 @@ package org.dpsoftware.config;
 import ch.qos.logback.classic.Level;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -31,6 +33,7 @@ import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.gui.GuiSingleton;
+import org.dpsoftware.gui.controllers.options.ColorCorrectionOptions;
 import org.dpsoftware.gui.controllers.options.SatellitesOptions;
 import org.dpsoftware.gui.elements.Satellite;
 import org.dpsoftware.managers.DisplayManager;
@@ -99,6 +102,8 @@ public class Configuration implements Cloneable {
     private double gamma = Double.parseDouble(Enums.Gamma.GAMMA_22.getGamma());
     private String gammaLevel = Enums.GammaLevel.LOW.getBaseI18n();
     private boolean enableAutomaticGamma = true;
+    // Spatial dithering, preserves the hue of very dark colors
+    private volatile boolean dithering = false;
     private String gapTypeSide = Constants.GAP_TYPE_DEFAULT_SIDE;
     private String gapTypeTopBottom = Constants.GAP_TYPE_DEFAULT_TOP_BOTTOM;
     private String grabberAreaTopBottom = Constants.GRABBER_AREA_TOP_BOTTOM_DEFAULT;
@@ -157,11 +162,15 @@ public class Configuration implements Cloneable {
     private int topLed;
     // White temperature for color correction (Kelvin)
     private int whiteTemperature = Constants.DEFAULT_WHITE_TEMP;
+    // Gets/sets the global RGB white-balance gains applied to outgoing LED frames.
+    @JsonSetter(nulls = Nulls.SKIP)
+    private volatile WhiteBalance whiteBalance = WhiteBalance.NEUTRAL;
     private Map<String, Satellite> satellites = new LinkedHashMap<>();
     private boolean wirelessStream = false;
     private String algo = Enums.Algo.AVG_COLOR.getBaseI18n();
     // Color correction, Hue-Saturation (using HSV 360° wheel)
-    private Map<Enums.ColorEnum, HSLColor> hueMap;
+    @JsonSetter(nulls = Nulls.SKIP)
+    private volatile Map<Enums.ColorEnum, HSLColor> hueMap = ColorCorrectionOptions.neutralHueMap();
     // DBUS ScreenCast Restore Token (XDG Portal)
     private String screenCastRestoreToken;
     // SIMD AVX Instructions
@@ -271,6 +280,25 @@ public class Configuration implements Cloneable {
      */
     public LinkedHashMap<Integer, LEDCoordinate> getLedMatrixInUse(String ledMatrixInUse) {
         return ledMatrix.get(ledMatrixInUse);
+    }
+
+    /**
+     * Determines whether the output needs full precision samples for satellite resampling.
+     *
+     * @return true for a dithered UDP capture with at least one satellite
+     */
+    public boolean needsSatelliteSamples() {
+        return dithering && hasUdpSatellites();
+    }
+
+    /**
+     * Checks the destination independently of the live dithering setting.
+     *
+     * @return true when UDP streaming includes at least one satellite
+     */
+    public boolean hasUdpSatellites() {
+        return fullFirmware && wirelessStream && Enums.StreamType.UDP.getStreamType().equals(streamType)
+                && satellites != null && !satellites.isEmpty();
     }
 
     /**

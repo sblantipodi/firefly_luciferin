@@ -153,7 +153,7 @@ public class SetEffectTool extends AbstractMcpTool {
      *
      * @param arguments the JSON node containing tool parameters
      * @return a text result with the updated device state as JSON string
-     * @throws Exception if execution on the FX thread fails
+     * @throws Exception if the effect change fails, times out or its result cannot be serialized
      */
     @Override
     public ObjectNode execute(JsonNode arguments) throws Exception {
@@ -239,7 +239,7 @@ public class SetEffectTool extends AbstractMcpTool {
     }
 
     /**
-     * Apply the validated request to the running configuration on the FX thread.
+     * Apply the validated request to the running configuration.
      *
      * @param request the parsed and validated set-effect request
      * @return a JSON object reflecting the current device state after applying changes

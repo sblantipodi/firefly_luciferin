@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import javafx.application.Platform;
 import lombok.extern.slf4j.Slf4j;
+import org.dpsoftware.FireflyLuciferin;
 import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
@@ -33,6 +34,7 @@ import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.Enums;
 import org.dpsoftware.config.LocalizedEnum;
+import org.dpsoftware.grabber.ColorFloat;
 import org.dpsoftware.grabber.ImageProcessor;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.LabelKey;
@@ -63,6 +65,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 @Slf4j
 public class NetworkManager implements MqttCallback {
+
+    private static final String MQTT_NIGHT_BRIGHTNESS = "fireflyNightBrightness";
 
     public boolean connected = false;
     String mqttDeviceName;
@@ -104,7 +108,8 @@ public class NetworkManager implements MqttCallback {
     }
 
     /**
-     * Publish to a topic
+     * Publishes a command over MQTT or HTTP. MQTT brightness commands sent during night mode
+     * carry a marker so an echo cannot replace the configured brightness.
      *
      * @param topic            where to publish the message
      * @param msg              msg for the queue
@@ -114,16 +119,16 @@ public class NetworkManager implements MqttCallback {
      * @return TCP response if it's converted in an HTTP request
      */
     public static TcpResponse publishToTopic(String topic, String msg, boolean forceHttpRequest, boolean retainMsg, int qos) {
-        if (topic.equals(getTopic(Constants.TOPIC_DEFAULT_MQTT))) FirmwareStateSync.invalidate();
+        boolean deviceCommand = topic.equals(getTopic(Constants.TOPIC_DEFAULT_MQTT));
+        if (deviceCommand) FirmwareStateSync.invalidate();
         if (CommonUtility.isSingleDeviceMainInstance() || !CommonUtility.isSingleDeviceMultiScreen()) {
             if (MainSingleton.getInstance().config.isMqttEnable() && !forceHttpRequest && ManagerSingleton.getInstance().client != null) {
-                String swappedMsg = swapMac(msg, null);
-                publishMqttMsq(topic, swappedMsg, retainMsg, qos);
+                String mqttMsg = deviceCommand && MainSingleton.getInstance().nightMode ? markNightBrightness(msg) : msg;
+                publishMqttMsq(topic, mqttMsg, retainMsg, qos);
                 if (MainSingleton.getInstance().config.getSatellites() != null) {
                     for (Map.Entry<String, Satellite> sat : MainSingleton.getInstance().config.getSatellites().entrySet()) {
                         if (!Constants.HTTP_TOPIC_TO_SKIP_FOR_SATELLITES.contains(topic)) {
-                            swappedMsg = swapMac(msg, sat.getValue());
-                            publishMqttMsq(topic, swappedMsg, retainMsg, qos);
+                            publishMqttMsq(topic, swapMac(mqttMsg, sat.getValue()), retainMsg, qos);
                         }
                     }
                 }
@@ -134,6 +139,24 @@ public class NetworkManager implements MqttCallback {
             }
         }
         return null;
+    }
+
+    /**
+     * Marks a device command whose brightness already includes Firefly's night mode reduction.
+     *
+     * @param message outgoing MQTT payload
+     * @return payload with the marker if it contains a brightness value
+     */
+    private static String markNightBrightness(String message) {
+        try {
+            if (CommonUtility.JSON_MAPPER.readTree(message) instanceof ObjectNode command
+                    && command.hasNonNull(Constants.MQTT_BRIGHTNESS)) {
+                return command.put(MQTT_NIGHT_BRIGHTNESS, true).toString();
+            }
+        } catch (JsonProcessingException e) {
+            log.debug("Unable to mark the night mode brightness command", e);
+        }
+        return message;
     }
 
     /**
@@ -219,60 +242,118 @@ public class NetworkManager implements MqttCallback {
     }
 
     /**
-     * Stream colors to main instance or to satellites.
-     * Don't close the socket once written to it but reuse it, high CPU overhead instead.
+     * Sends the corrected GlowStream frame to the primary strip and each configured satellite.
+     * Only successful primary frames update the visible overlay. Satellite failures
+     * do not affect the primary stream's FPS counter.
      *
-     * @param leds   array of colors to send
-     * @param ledStr string to send
+     * @param leds       primary strip colors in physical order
+     * @param brightness brightness shared by the primary strip and its satellites
+     * @return true if the complete primary frame was sent
+     * @throws IllegalArgumentException if a frame exceeds the GlowStream wire limits
      */
-    public static void streamColors(Color[] leds, StringBuilder ledStr) {
-        // UDP stream or MQTT stream
-        if (MainSingleton.getInstance().config.getStreamType().equals(Enums.StreamType.UDP.getStreamType())) {
-            if (ManagerSingleton.getInstance().udpClient == null) {
-                ManagerSingleton.getInstance().udpClient = new LinkedHashMap<>();
-            }
-            String deviceToUseIp = CommonUtility.getDeviceToUse().getDeviceIP();
-            try {
-                if (ManagerSingleton.getInstance().udpClient.get(deviceToUseIp) == null
-                        || ManagerSingleton.getInstance().udpClient.get(deviceToUseIp).socket == null
-                        || ManagerSingleton.getInstance().udpClient.get(deviceToUseIp).socket.isClosed()) {
-                    ManagerSingleton.getInstance().udpClient.put(deviceToUseIp, new UdpClient(deviceToUseIp));
-                }
-                ManagerSingleton.getInstance().udpClient.get(deviceToUseIp).manageStream(leds);
-                if (MainSingleton.getInstance().config.getSatellites() != null) {
-                    for (Map.Entry<String, Satellite> sat : MainSingleton.getInstance().config.getSatellites().entrySet()) {
-                        String satIp = sat.getValue().getDeviceIp();
-                        UdpClient satClient = ManagerSingleton.getInstance().udpClient.get(satIp);
-                        if (satClient == null || satClient.socket == null || satClient.socket.isClosed()) {
-                            if (satClient != null) {
-                                satClient.close();
-                            }
-                            ManagerSingleton.getInstance().udpClient.put(satIp, new UdpClient(satIp));
-                        }
-                        sendColorToSatellites(leds, sat.getValue());
-                    }
-                }
-            } catch (SocketException | UnknownHostException e) {
-                log.error(e.getMessage());
-                UdpClient client = ManagerSingleton.getInstance().udpClient.get(deviceToUseIp);
-                if (client != null) {
-                    client.close();
-                }
-            }
-        } else {
-            ledStr.append("0");
-            NetworkManager.stream(ledStr.toString());
-        }
+    public static boolean streamUdp(Color[] leds, int brightness) {
+        return streamUdp(leds, brightness, null);
     }
 
     /**
-     * Sends color to satellites using average or dominant algorithm
+     * Sends the primary output and resamples each dithered satellite from the same
+     * full-precision capture before applying that strip's output corrections.
      *
-     * @param leds array of colors to send
-     * @param sat  satellite where to send colors
+     * @param leds            corrected primary colors in physical order
+     * @param brightness      brightness shared by the primary strip and its satellites
+     * @param satelliteSource floating-point colors in capture order, or null for 8-bit sources
+     * @return true if the complete primary frame was sent
+     * @throws IllegalArgumentException if a frame exceeds the GlowStream wire limits
      */
-    private static void sendColorToSatellites(Color[] leds, Satellite sat) {
-        Color[] ledMatrix = Arrays.stream(leds).toArray(Color[]::new);
+    public static boolean streamUdp(Color[] leds, int brightness, ColorFloat[] satelliteSource) {
+        GlowWormDevice device = CommonUtility.getDeviceToUse();
+        boolean sent = device != null && sendUdpFrame(device.getDeviceIP(), leds, brightness);
+        GuiSingleton gui = GuiSingleton.getInstance();
+        if (sent && gui.rleVisualMapVisible) {
+            gui.udpOverlayColors = leds.clone();
+        } else if (!gui.rleVisualMapVisible && gui.udpOverlayColors != null) {
+            gui.udpOverlayColors = null;
+        }
+        Configuration config = MainSingleton.getInstance().config;
+        Map<String, Satellite> satellites = config.getSatellites();
+        if (satellites != null && !satellites.isEmpty()) {
+            for (Satellite satellite : satellites.values()) {
+                if (satelliteSource == null) {
+                    sendColorToSatellites(leds, satellite, brightness);
+                } else {
+                    Color[] colors = ditherSatellite(satelliteSource, satellite);
+                    sendUdpFrame(satellite.getDeviceIp(), FireflyLuciferin.correctOutputColors(colors, config, brightness), brightness);
+                }
+            }
+        }
+        return sent;
+    }
+
+    /**
+     * Reuses the destination's UDP client, replacing a closed socket on the next frame.
+     *
+     * @param ip         target device address
+     * @param leds       physical colors for this device
+     * @param brightness brightness sent in each chunk
+     * @return true if all chunks were sent, false for a missing destination, empty frame or socket error
+     * @throws IllegalArgumentException if the frame exceeds the GlowStream wire limits
+     */
+    private static boolean sendUdpFrame(String ip, Color[] leds, int brightness) {
+        if (ip == null || ip.isBlank()) return false;
+        ManagerSingleton manager = ManagerSingleton.getInstance();
+        if (manager.udpClient == null) manager.udpClient = new LinkedHashMap<>();
+        UdpClient client = manager.udpClient.get(ip);
+        if (client == null || client.socket.isClosed()) {
+            try {
+                client = new UdpClient(ip);
+                manager.udpClient.put(ip, client);
+            } catch (SocketException | UnknownHostException e) {
+                log.error("Cannot open UDP stream to {}: {}", ip, e.getMessage());
+                return false;
+            }
+        }
+        return client.manageStream(leds, brightness);
+    }
+
+    /**
+     * Resamples in capture order and rounds once using each physical satellite LED's
+     * index. A split bottom row uses one continuous sequence across both halves.
+     *
+     * @param source    unquantized samples after smoothing and color temperature correction
+     * @param satellite destination zone, algorithm, orientation and LED count
+     * @return the dithered satellite frame in transmission order
+     */
+    static Color[] ditherSatellite(ColorFloat[] source, Satellite satellite) {
+        int count = Integer.parseInt(satellite.getLedNum());
+        ColorFloat[] samples = new ColorFloat[count];
+        boolean uniform = Enums.Algo.AVG_ALL_COLOR.getBaseI18n().equals(satellite.getAlgo());
+        String zone = satellite.getZone();
+        if (Enums.PossibleZones.BOTTOM.getBaseI18n().equals(zone)
+                && CommonUtility.isSplitBottomRow(MainSingleton.getInstance().config.getSplitBottomMargin())) {
+            int left = count / 2;
+            ImageProcessor.resampleZone(source, Enums.PossibleZones.BOTTOM_LEFT.getBaseI18n(), samples, 0, left, uniform);
+            ImageProcessor.resampleZone(source, Enums.PossibleZones.BOTTOM_RIGHT.getBaseI18n(), samples, left, count - left, uniform);
+        } else {
+            ImageProcessor.resampleZone(source, zone, samples, 0, count, uniform);
+        }
+        boolean reverse = Enums.Direction.NORMAL.getBaseI18n().equalsIgnoreCase(satellite.getOrientation());
+        Color[] colors = new Color[count];
+        for (int i = 0; i < count; i++) {
+            colors[i] = samples[reverse ? count - 1 - i : i].toDitheredColor(i);
+        }
+        return colors;
+    }
+
+    /**
+     * Resamples the selected zones and sends one GlowStream frame in satellite strip order.
+     *
+     * @param leds       primary strip colors
+     * @param sat        satellite configuration
+     * @param brightness brightness of the corresponding primary frame
+     * @throws IllegalArgumentException if the satellite frame exceeds the GlowStream wire limits
+     */
+    private static void sendColorToSatellites(Color[] leds, Satellite sat, int brightness) {
+        Color[] ledMatrix = leds.clone();
         if (Enums.Orientation.CLOCKWISE.equals((LocalizedEnum.fromBaseStr(Enums.Orientation.class, MainSingleton.getInstance().config.getOrientation())))) {
             Collections.reverse(Arrays.asList(ledMatrix));
         }
@@ -298,7 +379,7 @@ public class NetworkManager implements MqttCallback {
         if (Enums.Direction.NORMAL.equals((LocalizedEnum.fromBaseStr(Enums.Direction.class, sat.getOrientation())))) {
             Collections.reverse(Arrays.asList(cToSend));
         }
-        ManagerSingleton.getInstance().udpClient.get(sat.getDeviceIp()).manageStream(cToSend);
+        sendUdpFrame(sat.getDeviceIp(), cToSend, brightness);
     }
 
     /**
@@ -375,10 +456,10 @@ public class NetworkManager implements MqttCallback {
     }
 
     /**
-     * Manage MQTT set topic
+     * Applies MQTT set commands while preserving the configured brightness when night mode output is echoed.
      *
-     * @param message mqtt message
-     * @throws JsonProcessingException something went wrong during JSON processing
+     * @param message MQTT command
+     * @throws IOException if the command cannot be decoded
      */
     private static void manageMqttSetTopic(MqttMessage message) throws IOException {
         JsonNode mqttmsg = CommonUtility.JSON_MAPPER.readTree(message.getPayload());
@@ -399,7 +480,7 @@ public class NetworkManager implements MqttCallback {
                 MainSingleton.getInstance().config.setWhiteTemperature(mqttmsg.get(Constants.WHITE_TEMP).asInt());
             }
         }
-        if (mqttmsg.get(Constants.MQTT_BRIGHTNESS) != null) {
+        if (mqttmsg.hasNonNull(Constants.MQTT_BRIGHTNESS) && !mqttmsg.path(MQTT_NIGHT_BRIGHTNESS).asBoolean()) {
             MainSingleton.getInstance().config.setBrightness(mqttmsg.get(Constants.MQTT_BRIGHTNESS).asInt());
         }
     }

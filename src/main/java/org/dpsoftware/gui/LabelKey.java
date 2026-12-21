@@ -168,6 +168,8 @@ public final class LabelKey {
     public static final String TOOLTIP_LEDSTARTOFFSET = "tooltip.ledstartoffset";
     public static final String TOOLTIP_SCALING = "tooltip.scaling";
     public static final String TOOLTIP_WHITE_TEMP = "tooltip.white.temp";
+    public static final String TOOLTIP_WHITE_BALANCE = "tooltip.white.balance";
+    public static final String TOOLTIP_WHITE_BALANCE_HIGHLIGHTS = "tooltip.white.balance.highlights";
     public static final String TOOLTIP_LATENCY_TEST = "tooltip.colorcorrection.latency.test";
     public static final String TOOLTIP_LATENCY_TEST_SPEED = "tooltip.colorcorrection.latency.test.speed";
     public static final String TOOLTIP_SETTINGS = "tooltip.colorcorrection.settings";
@@ -177,6 +179,7 @@ public final class LabelKey {
     public static final String TOOLTIP_GAMMA = "tooltip.gamma";
     public static final String TOOLTIP_GAMMA_ENABLE_AUTO = "tooltip.gamma.enable.auto";
     public static final String TOOLTIP_GAMMA_LEVEL = "tooltip.gamma.level";
+    public static final String TOOLTIP_GAMMA_DITHERING = "tooltip.gamma.dithering";
     public static final String TOOLTIP_CUBE_LUT = "tooltip.cube.lut";
     public static final String CUBE_LUT_UPLOAD = "fxml.display.lut.upload";
     public static final String CUBE_LUT_UPLOAD_BUTTON = "fxml.display.lut.upload.button";

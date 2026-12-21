@@ -21,8 +21,6 @@
 */
 package org.dpsoftware.managers;
 
-import javafx.application.Platform;
-import javafx.scene.control.Alert;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.dpsoftware.FireflyLuciferin;
@@ -31,10 +29,8 @@ import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.audio.*;
 import org.dpsoftware.config.*;
-import org.dpsoftware.grabber.DbusScreenCast;
-import org.dpsoftware.grabber.GStreamerGrabber;
-import org.dpsoftware.grabber.GrabberSingleton;
-import org.dpsoftware.grabber.ImageProcessor;
+import org.dpsoftware.grabber.*;
+import org.dpsoftware.gui.GuiManager;
 import org.dpsoftware.gui.GuiSingleton;
 import org.dpsoftware.gui.LabelKey;
 import org.dpsoftware.gui.elements.DisplayInfo;
@@ -47,28 +43,16 @@ import org.dpsoftware.managers.dto.UnsubscribeInstanceDto;
 import org.dpsoftware.network.MessageClient;
 import org.dpsoftware.network.NetworkSingleton;
 import org.dpsoftware.utilities.CommonUtility;
-import org.freedesktop.dbus.DBusPath;
 import org.freedesktop.dbus.FileDescriptor;
-import org.freedesktop.dbus.connections.impl.DBusConnection;
-import org.freedesktop.dbus.connections.impl.DBusConnectionBuilder;
-import org.freedesktop.dbus.exceptions.DBusException;
-import org.freedesktop.dbus.matchrules.DBusMatchRule;
-import org.freedesktop.dbus.matchrules.DBusMatchRuleBuilder;
-import org.freedesktop.dbus.messages.constants.MessageTypes;
-import org.freedesktop.dbus.types.UInt32;
-import org.freedesktop.dbus.types.Variant;
 import org.freedesktop.gstreamer.ElementFactory;
 import org.freedesktop.gstreamer.Plugin;
 
 import java.awt.*;
-import java.io.IOException;
 import java.util.*;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -77,131 +61,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Slf4j
 public class PipelineManager {
 
+    private static final boolean WAYLAND_SESSION = NativeExecutor.isWayland();
+
     public ScheduledExecutorService scheduledExecutorService;
     UpgradeManager upgradeManager = new UpgradeManager();
 
     /**
-     * Uses D-BUS to get the XDG ScreenCast stream ID & pipewire filedescriptor
+     * Builds the Linux pipeline after checking the required elements.
      *
-     * @return XDG ScreenCast stream details containing the ID from org.freedesktop.portal.ScreenCast:Start and
-     * FileDescriptor from org.freedesktop.portal.ScreenCast:OpenPipeWireRemote.
-     * Note: Restore tokens become invalid if the display enters standby mode or the user logs out.
-     * To resume screen capture, the application must be restarted — this process is handled automatically by Luciferin.
-     * @throws RuntimeException on any concurrency or D-BUS issues
-     */
-    @SuppressWarnings("all")
-    public static XdgStreamDetails getXdgStreamDetails() {
-        try {
-            log.debug("Waiting for Wayland token...");
-            MainSingleton.getInstance().waitingWaylandToken = true;
-            AtomicBoolean restoreTokenMatch = new AtomicBoolean(false);
-            AtomicBoolean alertShown = new AtomicBoolean(false);
-            CompletableFuture<Void> sourcesSelectedMaybe = new CompletableFuture<>();
-            CompletableFuture<String> sessionHandleMaybe = new CompletableFuture<>();
-            CompletableFuture<Integer> streamIdMaybe = new CompletableFuture<>();
-            DBusConnection dBusConnection = DBusConnectionBuilder.forSessionBus().build(); // cannot free/close this for the duration of the capture
-            DbusScreenCast screenCastIface = dBusConnection.getRemoteObject("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", DbusScreenCast.class);
-            String handleToken = (Constants.FIREFLY_LUCIFERIN + MainSingleton.getInstance().whoAmI).replaceAll("-", "").replaceAll(" ", "");
-            DBusMatchRule matchRule = DBusMatchRuleBuilder.create()
-                    .withType(MessageTypes.SIGNAL)
-                    .withInterface("org.freedesktop.portal.Request")
-                    .withMember("Response")
-                    .build();
-            dBusConnection.addGenericSigHandler(matchRule, signal -> {
-                try {
-                    if (signal.getParameters().length == 2 // verify amount of arguments
-                            && signal.getParameters()[0] instanceof UInt32 // verify argument types
-                            && signal.getParameters()[1] instanceof LinkedHashMap
-                            && ((UInt32) signal.getParameters()[0]).intValue() == 0 // verify success-code
-                    ) {
-                        var parameters = (LinkedHashMap<?, ?>) signal.getParameters()[1];
-
-                        // parse signal & set appropriate Future as the result
-                        if (parameters.isEmpty()) {
-                            sourcesSelectedMaybe.complete(null);
-                        } else if (parameters.containsKey("session_handle")) {
-                            var sessionHandle = (Variant<?>) parameters.get("session_handle");
-                            sessionHandleMaybe.complete((String) sessionHandle.getValue());
-                        } else if (parameters.containsKey("streams")) {
-                            var restoreTokenVariant = (Variant<?>) parameters.get("restore_token");
-
-                            if (restoreTokenVariant != null) {
-                                restoreTokenMatch.set(true);
-                                String restoreToken = (String) restoreTokenVariant.getValue();
-
-                                try {
-                                    if (!restoreToken.equals(MainSingleton.getInstance().config.getScreenCastRestoreToken())) {
-                                        MainSingleton.getInstance().config.setScreenCastRestoreToken(restoreToken);
-                                        StorageManager storageManager = new StorageManager();
-                                        storageManager.writeConfig(MainSingleton.getInstance().config, null);
-                                    }
-                                } catch (IOException e) {
-                                    log.error("Can't write config file.", e);
-                                }
-                            }
-
-                            // Extract stream ID
-                            var streamsVariant = (Variant<?>) parameters.get("streams");
-                            var streams = (List<?>) streamsVariant.getValue();
-                            var streamData = (Object[]) streams.get(0);
-                            var streamId = (UInt32) streamData[0];
-                            streamIdMaybe.complete(streamId.intValue());
-                            MainSingleton.getInstance().waitingWaylandToken = false;
-                            log.debug("Token received: {}", restoreTokenMatch.get());
-                        }
-                    }
-                } catch (DBusException e) {
-                    throw new RuntimeException(e); // couldn't parse, fail early
-                }
-            });
-            screenCastIface.CreateSession(Map.of("session_handle_token", new Variant<>(handleToken)));
-            DBusPath receivedSessionHandle = new DBusPath(sessionHandleMaybe.get());
-            String restoreToken = MainSingleton.getInstance().config.getScreenCastRestoreToken();
-            Map<String, Variant<?>> selectSourcesMap = new HashMap<>() {{
-                put("multiple", new Variant<>(false));
-                put("types", new Variant<>(new UInt32(1 | 2))); // bitmask, 1 - screens, 2 - windows
-                put("persist_mode", new Variant<>(new UInt32(2)));
-            }};
-            if (restoreToken != null && !restoreToken.isEmpty()) {
-                selectSourcesMap.put("restore_token", new Variant<>(restoreToken));
-            }
-
-            screenCastIface.SelectSources(receivedSessionHandle, selectSourcesMap);
-            sourcesSelectedMaybe.get(); // Wait until source selection is ready
-
-            if (NativeExecutor.isWayland() && (MainSingleton.getInstance().config.getScreenCastRestoreToken() == null || MainSingleton.getInstance().config.getScreenCastRestoreToken().isEmpty())) {
-                showChooseDisplayAlert();
-                alertShown.set(true);
-            }
-
-            screenCastIface.Start(receivedSessionHandle, "", Collections.emptyMap());
-
-            // Do not call the synchronous D-Bus method on the signal receiver thread.
-            int streamId = streamIdMaybe.get();
-            FileDescriptor fileDescriptor = screenCastIface.OpenPipeWireRemote(receivedSessionHandle, Collections.emptyMap());
-            return new XdgStreamDetails(streamId, fileDescriptor);
-        } catch (Exception e) {
-            log.error(e.getMessage(), e);
-        }
-        return null;
-    }
-
-    /**
-     * Show an alert that inform the user to select the appropriate screen for recording
-     */
-    private static void showChooseDisplayAlert() {
-        DisplayManager displayManager = new DisplayManager();
-        if (displayManager.displayNumber() > 1) {
-            String displayName = displayManager.getDisplayName(MainSingleton.getInstance().whoAmI - 1);
-            MainSingleton.getInstance().guiManager.showAlert(Constants.FIREFLY_LUCIFERIN, CommonUtility.getWord(LabelKey.WAYLAND_SCREEN_REC_PERMISSION).replace("{0}", displayName),
-                    CommonUtility.getWord(LabelKey.WAYLAND_SCREEN_REC_PERMISSION_CONTEXT).replace("{0}", displayName), Alert.AlertType.INFORMATION);
-        }
-    }
-
-    /**
-     * Calculate correct Pipeline for Linux
-     *
-     * @return params for Linux Pipeline
+     * @param streamDetails supplies a live portal stream only for PipeWire capture
+     * @return the configured pipeline description
+     * @throws IllegalStateException if the stream or a required element is unavailable
+     * @throws IllegalArgumentException if the configured method is unsupported on Linux
      */
     public static String getLinuxPipelineParams(java.util.function.Supplier<XdgStreamDetails> streamDetails) {
         MainSingleton main = MainSingleton.getInstance();
@@ -343,34 +214,26 @@ public class PipelineManager {
     }
 
     /**
-     * Message offered to the queue is sent to the LED strip, if multi screen single instance, is sent via TCP Socket to the main instance
-     * EMA and white balance run on full-precision values, converting to 8-bit only before serialization or offering to the queue.
+     * Applies EMA and color temperature before publishing the primary strip and any
+     * full precision satellite samples. Retains the samples locally when Wayland may
+     * replay the frame. Shared strips are assembled by the main instance.
      *
      * @param ledsFloat color floats [0..255] to be sent to the LED strip
      */
-    public static void offerToTheQueue(org.dpsoftware.grabber.ColorFloat[] ledsFloat) {
+    public static void offerToTheQueue(ColorFloat[] ledsFloat) {
         ImageProcessor.exponentialMovingAverage(ledsFloat);
         ImageProcessor.adjustStripWhiteBalance(ledsFloat);
-        // Convert to 8-bit only here, final quantization point
-        Color[] leds = new Color[ledsFloat.length];
-        for (int i = 0; i < ledsFloat.length; i++) {
-            leds[i] = ledsFloat[i].toColor();
-        }
+        MainSingleton main = MainSingleton.getInstance();
+        Configuration config = main.config;
         if (CommonUtility.isSingleDeviceMultiScreen()) {
-            if (NetworkSingleton.getInstance().msgClient == null) {
-                NetworkSingleton.getInstance().msgClient = new MessageClient();
-            }
-            if (!NetworkSingleton.getInstance().msgClient.startConnection(Constants.MSG_SERVER_HOST, Constants.MSG_SERVER_PORT)) {
+            MessageClient client = NetworkSingleton.getInstance().msgClient;
+            if (!client.startConnection(Constants.MSG_SERVER_HOST, Constants.MSG_SERVER_PORT)) {
                 return;
             }
-            StringBuilder sb = new StringBuilder();
-            sb.append(MainSingleton.getInstance().whoAmI).append(",");
-            for (Color color : leds) {
-                sb.append(color.getRGB()).append(",");
-            }
-            NetworkSingleton.getInstance().msgClient.sendMessage(sb.toString());
+            client.sendMessage(MessageClient.encodeFrame(main.whoAmI, ledsFloat, config));
         } else {
-            MainSingleton.getInstance().offerLatestFrame(leds);
+            boolean retainForReplay = WAYLAND_SESSION && !main.isHeadlessMode();
+            main.offerLatestFrame(MainSingleton.LedFrame.fromCapture(ledsFloat, config, retainForReplay));
         }
     }
 
@@ -389,33 +252,34 @@ public class PipelineManager {
     }
 
     /**
-     * Callback used to restart the capture pipeline. It acceps a method as input.
+     * Queue a capture restart with an optional action before capture stops.
      *
-     * @param commandBefore callback to execute before the restart process
+     * @param commandBefore action to run before stopping capture, or {@code null}
      */
     public static void restartCapture(Runnable commandBefore) {
         restartCapture(commandBefore, null, false);
     }
 
     /**
-     * Callback used to restart the capture pipeline. It acceps a method as input.
+     * Queue a capture restart with optional actions before stopping and resuming capture.
      *
-     * @param commandBefore callback to execute before the restart process
-     * @param commandAfter  callback to execute after the restart process
+     * @param commandBefore action to run before stopping capture, or {@code null}
+     * @param commandAfter  action to run after the delay and before refreshing the LED state, or {@code null}
      */
     public static void restartCapture(Runnable commandBefore, Runnable commandAfter) {
         restartCapture(commandBefore, commandAfter, false);
     }
 
     /**
-     * Callback used to restart the capture pipeline. It acceps a method as input.
+     * Queue the stop operation on the JavaFX thread or the headless worker.
+     * After the restart delay, refresh the LED state and resume capture.
      *
-     * @param commandBefore callback to execute before the restart process
-     * @param commandAfter  callback to execute after the restart process
-     * @param pipelineOnly if true, restarts the capturing pipeline but does not send the STOP signal to the firmware
+     * @param commandBefore action to run before stopping capture, or {@code null}
+     * @param commandAfter  action to run after the delay and before refreshing the LED state, or {@code null}
+     * @param pipelineOnly  whether to stop only the pipeline and omit the firmware STOP command
      */
     public static void restartCapture(Runnable commandBefore, Runnable commandAfter, boolean pipelineOnly) {
-        Platform.runLater(() -> {
+        GuiManager.runLater(() -> {
             if (commandBefore != null) commandBefore.run();
             if (pipelineOnly) {
                 MainSingleton.getInstance().guiManager.stopPipeline();
@@ -431,7 +295,7 @@ public class PipelineManager {
     }
 
     /**
-     * Refresh LED-related runtime caches before the capture pipeline starts again.
+     * Refreshes the capture layout and clears pending frames, Wayland replays and smoothing history.
      */
     public static void refreshCaptureLedState() {
         Configuration config = MainSingleton.getInstance().config;
@@ -445,9 +309,7 @@ public class PipelineManager {
         LinkedHashMap<Integer, LEDCoordinate> ledMatrix = config.getLedMatrixInUse(config.getDefaultLedMatrix());
         GrabberSingleton.getInstance().ledMatrix = ledMatrix;
         GStreamerGrabber.ledMatrix = ledMatrix;
-        if (MainSingleton.getInstance().sharedQueue != null) {
-            MainSingleton.getInstance().sharedQueue.clear();
-        }
+        MainSingleton.getInstance().clearFrames();
         ImageProcessor.resetPreviousColors();
     }
 
@@ -690,7 +552,7 @@ public class PipelineManager {
     }
 
     /**
-     * Stop high performance pipeline
+     * Stop the pipeline and cancel any pending Wayland permission request.
      */
     public void stopCapturePipeline() {
         GuiSingleton.getInstance().waitingForSatellites = false;
@@ -699,16 +561,13 @@ public class PipelineManager {
         if (scheduledExecutorService != null && !scheduledExecutorService.isShutdown()) {
             scheduledExecutorService.shutdown();
         }
+        GrabberManager grabber = GuiSingleton.getInstance().getGrabberManager();
+        if (grabber != null) {
+            grabber.stopCapture();
+        }
         AudioLoopback audioLoopback = new AudioLoopback();
         audioLoopback.stopVolumeLevelMeter();
         MainSingleton.getInstance().guiManager.trayIconManager.setTrayIconImage(Enums.PlayerStatus.STOP);
-        if (GrabberSingleton.getInstance().pipe != null
-                && Configuration.CaptureMethod.valueOf(MainSingleton.getInstance().config.getCaptureMethod()).isGStreamer()) {
-            GrabberSingleton.getInstance().pipe.stop();
-        }
-        if (GuiSingleton.getInstance().getGrabberManager() != null) {
-            GuiSingleton.getInstance().getGrabberManager().stopFrameGeneration();
-        }
         MainSingleton.getInstance().FPS_PRODUCER_COUNTER = 0;
         MainSingleton.getInstance().FPS_CONSUMER_COUNTER = 0;
         MainSingleton.getInstance().FPS_CONSUMER = 0;

@@ -43,7 +43,6 @@ import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.Enums;
 import org.dpsoftware.config.LocalizedEnum;
-import org.dpsoftware.grabber.GrabberSingleton;
 import org.dpsoftware.grabber.SimdBenchmark;
 import org.dpsoftware.gui.controllers.SettingsController;
 import org.dpsoftware.gui.trayicon.TrayIconAppIndicator;
@@ -62,6 +61,8 @@ import java.awt.*;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 
@@ -71,6 +72,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 @NoArgsConstructor
 public class GuiManager {
+
+    private static final Executor HEADLESS_ACTIONS = Executors.newSingleThreadExecutor(
+            Thread.ofVirtual().name("firefly-headless-actions").factory());
 
     public PipelineManager pipelineManager;
     public TrayIconManager trayIconManager;
@@ -109,6 +113,20 @@ public class GuiManager {
             } else {
                 trayIconManager = new TrayIconAppIndicator();
             }
+        }
+    }
+
+    /**
+     * Queue a shared action on the JavaFX application thread or on a single headless worker.
+     * Both modes preserve submission order and let the calling thread return immediately.
+     *
+     * @param action operation supported in both modes
+     */
+    public static void runLater(Runnable action) {
+        if (MainSingleton.getInstance().isHeadlessMode()) {
+            HEADLESS_ACTIONS.execute(action);
+        } else {
+            Platform.runLater(action);
         }
     }
 
@@ -815,12 +833,12 @@ public class GuiManager {
     }
 
     /**
-     * Stop capturing threads
+     * Stops capture and clears the USB pacing deadline so the next capture can send its first frame immediately.
      *
      * @param publishToTopic send info to the microcontroller via MQTT or via HTTP GET
      */
     public void stopCapturingThreads(boolean publishToTopic) {
-        if (GrabberSingleton.getInstance() != null) GrabberSingleton.getInstance().resetFlowRamp();
+        SerialManager.resetSerialPacing();
         if (((ManagerSingleton.getInstance().client != null) || MainSingleton.getInstance().config.isFullFirmware()) && publishToTopic) {
             if (NativeExecutor.isLinux()) {
                 CommonUtility.delayMilliseconds(() -> {

@@ -30,6 +30,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
+import org.dpsoftware.grabber.ColorFloat;
 import org.dpsoftware.gui.GuiManager;
 
 import java.awt.*;
@@ -37,6 +38,7 @@ import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ResourceBundle;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Main singleton used to share common data
@@ -69,12 +71,14 @@ public class MainSingleton {
     // LED strip, monitor and microcontroller config
     public volatile Configuration config;
     // Start and Stop threads
-    public boolean RUNNING = false;
+    public volatile boolean RUNNING = false;
     @Getter(AccessLevel.NONE)
     private final Object frameQueueLock = new Object();
     // One pending frame; producers replace obsolete output via offerLatestFrame.
-    public BlockingQueue<Color[]> sharedQueue;
-    public Color[] lastLedColor;
+    public BlockingQueue<LedFrame> sharedQueue;
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private LedFrame latestFrame;
     // Number of LEDs on the strip
     public int ledNumber;
     public int ledNumHighLowCount;
@@ -84,7 +88,10 @@ public class MainSingleton {
     public Color colorInUse;
     public int gpio = 255; // 255 means not set, firmware discards this value
     public int colorOrder = 0; // 1 means GRB, 2 RGB, 3 BGR
-    public int ldrAction = 0; // 1 no action, 2 calibrate, 3 reset, 4 save
+    /**
+     * Pending serial LDR action. Values are 1 for no action, 2 for calibrate, 3 for reset, and 4 for save.
+     */
+    public final AtomicInteger ldrAction = new AtomicInteger(1);
     public int fireflyEffect = 0;
     public int relayPin = -1;
     public Boolean relayInv = true;
@@ -106,7 +113,7 @@ public class MainSingleton {
     public int supportedSpeciesLengthSimd = 0;
     public VectorSpecies<Integer> SPECIES;
     public boolean initialized = false;
-    public boolean waitingWaylandToken = false;
+    public volatile boolean waitingWaylandToken = false;
     public boolean cpuLatencyBenchRunning = false;
     public int cpuLatencyBench = 0;
     public boolean restartNeeded = false;
@@ -115,26 +122,104 @@ public class MainSingleton {
     public boolean headlessMode = false;
 
     /**
-     * Publish fresh LED output without waiting for the device. Serialize producers
-     * so replacing a full queue cannot discard a newer producer's publication.
+     * Publishes an already quantized frame, including audio effects.
+     *
+     * @param colors primary strip colors transferred to the queue
      */
     public void offerLatestFrame(Color[] colors) {
+        offerLatestFrame(colors, null);
+    }
+
+    /**
+     * Publishes precomputed colors, including frames assembled from multiple monitors.
+     *
+     * @param colors          primary strip colors transferred to the queue
+     * @param satelliteSource matching floating-point samples, or null for 8-bit output only
+     */
+    public void offerLatestFrame(Color[] colors, ColorFloat[] satelliteSource) {
+        offerLatestFrame(new LedFrame(colors, satelliteSource));
+    }
+
+    /**
+     * Replaces pending output and the Wayland replay source in one operation across producers.
+     *
+     * @param frame newest frame to publish
+     */
+    public void offerLatestFrame(LedFrame frame) {
         synchronized (frameQueueLock) {
-            BlockingQueue<Color[]> queue = sharedQueue;
-            while (!queue.offer(colors)) {
-                queue.poll();
+            latestFrame = frame;
+            while (!sharedQueue.offer(latestFrame)) {
+                sharedQueue.poll();
             }
         }
     }
 
     /**
-     * A keepalive is a replay, not a fresh capture: never replace pending output.
+     * Replays the latest capture on Wayland only when no newer output is pending.
+     * Refreshes the 8-bit colors after a live dithering change when the source samples are available.
      *
-     * @return true if queued; false if pending output already fills the queue
+     * @return true if the replay was queued
      */
-    public boolean offerKeepaliveFrame(Color[] colors) {
+    public boolean offerKeepaliveFrame() {
         synchronized (frameQueueLock) {
-            return sharedQueue.offer(colors);
+            if (latestFrame == null || !sharedQueue.isEmpty()) {
+                return false;
+            }
+            Configuration current = config;
+            if (latestFrame.replaySource() != null && latestFrame.dithered() != current.isDithering()) {
+                latestFrame = LedFrame.fromCapture(latestFrame.replaySource(), current, true);
+            }
+            return sharedQueue.offer(latestFrame);
+        }
+    }
+
+    /**
+     * Discards pending output and the replay source when the capture layout changes.
+     */
+    public void clearFrames() {
+        synchronized (frameQueueLock) {
+            latestFrame = null;
+            if (sharedQueue != null) sharedQueue.clear();
+        }
+    }
+
+    /**
+     * Keeps the output and any retained samples together when the queue drops older frames.
+     *
+     * @param colors primary strip colors before reordering and output corrections
+     * @param satelliteSource original samples for independent dithering, or null for 8-bit output only
+     * @param replaySource original samples for Wayland keepalives, or null for precomputed output
+     * @param dithered rounding mode used for the replayable capture
+     */
+    public record LedFrame(Color[] colors, ColorFloat[] satelliteSource, ColorFloat[] replaySource, boolean dithered) {
+        /**
+         * Wraps precomputed output that can be replayed as supplied.
+         *
+         * @param colors          primary strip colors
+         * @param satelliteSource floating-point samples for satellites, or null if unused
+         */
+        public LedFrame(Color[] colors, ColorFloat[] satelliteSource) {
+            this(colors, satelliteSource, null, false);
+        }
+
+        /**
+         * Rounds a local capture using one dithering setting for the entire frame.
+         * Satellites and Wayland share a single snapshot when both need the samples.
+         *
+         * @param samples         RGB samples after smoothing and color temperature correction
+         * @param config          current output settings
+         * @param retainForReplay whether Wayland may need to round the same capture again
+         * @return the frame in capture order
+         */
+        public static LedFrame fromCapture(ColorFloat[] samples, Configuration config, boolean retainForReplay) {
+            boolean dither = config.isDithering();
+            boolean forSatellites = dither && config.hasUdpSatellites();
+            Color[] colors = new Color[samples.length];
+            for (int i = 0; i < samples.length; i++) {
+                colors[i] = dither ? samples[i].toDitheredColor(i) : samples[i].toColor();
+            }
+            ColorFloat[] snapshot = retainForReplay || forSatellites ? samples.clone() : null;
+            return new LedFrame(colors, forSatellites ? snapshot : null, retainForReplay ? snapshot : null, dither);
         }
     }
 
