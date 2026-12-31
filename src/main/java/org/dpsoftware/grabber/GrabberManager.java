@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -49,11 +49,7 @@ import java.awt.*;
 import java.io.IOException;
 import java.util.*;
 import java.util.List;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -74,6 +70,11 @@ public class GrabberManager {
     private volatile long captureGeneration;
     private volatile long cancelledGeneration = -1;
     private static final long CAPTURE_START_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(10);
+    private static final long SUSPEND_THRESHOLD_MILLIS = TimeUnit.SECONDS.toMillis(60);
+    private long lastActiveWatchdogMillis;
+    private long watchdogGeneration;
+    private float previousProducerCount;
+    private boolean resumePending;
     private CaptureMethodSelection captureSelection;
     private long playbackStarted;
     private long playbackGeneration;
@@ -155,8 +156,8 @@ public class GrabberManager {
     }
 
     /**
-     * Check capture progress and source availability. Discard revoked Wayland sessions
-     * before probing or restarting a backend, including after a desktop resume.
+     * Check capture progress and source availability. Detect long pauses in the active
+     * watchdog and discard revoked Wayland sessions before probing or restarting a backend.
      *
      * @param main current application state and capture configuration
      * @param failures consecutive watchdog failures for the active capture settings
@@ -186,7 +187,10 @@ public class GrabberManager {
             probeCaptureMethod(main);
             return;
         }
-        if (!ManagerSingleton.getInstance().pipelineStopping && main.RUNNING && main.FPS_PRODUCER_COUNTER == 0) {
+        boolean active = !ManagerSingleton.getInstance().pipelineStopping && main.RUNNING;
+        float producerCount = main.FPS_PRODUCER_COUNTER;
+        recordWatchdogTick(active, producerCount, System.currentTimeMillis());
+        if (active && producerCount == 0) {
             Pipeline pipeline = GrabberSingleton.getInstance().pipe;
             boolean pipeNull = pipeline == null;
             boolean notPlaying = false;
@@ -236,12 +240,34 @@ public class GrabberManager {
         } else {
             pipelineRetry.set(0);
             failures.reset();
-            if (main.FPS_PRODUCER_COUNTER > 0) {
+            if (producerCount > 0) {
                 missingSource.set(null);
                 GrabberSingleton.getInstance().unavailableCaptureSource = null;
             }
         }
         disposePipeline();
+    }
+
+    /**
+     * Detect a possible suspend using wall time, which includes time spent asleep.
+     * The FPS counter may still contain pre-suspend frames until its next periodic reset.
+     * Keep the resume flag until fresh frames arrive or the capture session ends.
+     *
+     * @param active        whether capture is running and not stopping
+     * @param producerCount frames produced in the current FPS sampling period
+     * @param nowMillis     wall-clock time of this watchdog tick in milliseconds
+     */
+    void recordWatchdogTick(boolean active, float producerCount, long nowMillis) {
+        if (!active || watchdogGeneration != captureGeneration) {
+            resumePending = false;
+        } else if (lastActiveWatchdogMillis != 0 && nowMillis - lastActiveWatchdogMillis > SUSPEND_THRESHOLD_MILLIS) {
+            resumePending = true;
+        } else if (producerCount > 0 && producerCount != previousProducerCount) {
+            resumePending = false;
+        }
+        watchdogGeneration = captureGeneration;
+        lastActiveWatchdogMillis = active ? nowMillis : 0;
+        previousProducerCount = producerCount;
     }
 
     /**
@@ -434,7 +460,8 @@ public class GrabberManager {
     }
 
     /**
-     * Saves the source-compatible fallback in the profile that the replacement process will load.
+     * Restart with the current profile after a suspected suspend. For other failures,
+     * save the source-compatible fallback before launching the replacement process.
      *
      * @param main running instance whose capture pipeline exhausted its retries
      * @param profile profile at the start of the failing attempt
@@ -444,6 +471,11 @@ public class GrabberManager {
     void restartWithCompatibleCapture(MainSingleton main, String profile, String method, boolean restartSameMethod) {
         if (!Objects.equals(profile, main.profileArg) || !Objects.equals(method, main.getConfig().getCaptureMethod())) {
             log.info("Capture settings changed while the watchdog was retrying the previous pipeline");
+            return;
+        }
+        if (resumePending && watchdogGeneration == captureGeneration) {
+            log.warn("Capture failed after a long watchdog pause, restarting profile {} with {}", profile, method);
+            NativeExecutor.restartNativeInstance(profile);
             return;
         }
         Configuration.CaptureMethod current = Configuration.CaptureMethod.valueOf(method);

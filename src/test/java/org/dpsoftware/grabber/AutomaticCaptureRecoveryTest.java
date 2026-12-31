@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -28,6 +28,8 @@ import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.Enums;
 import org.dpsoftware.config.InstanceConfigurer;
+import org.dpsoftware.gui.elements.DisplayInfo;
+import org.dpsoftware.managers.DisplayManager;
 import org.dpsoftware.managers.ManagerSingleton;
 import org.dpsoftware.managers.PipelineManager;
 import org.dpsoftware.managers.StorageManager;
@@ -53,6 +55,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -134,6 +137,92 @@ class AutomaticCaptureRecoveryTest {
             assertEquals(original, Files.readString(profile));
             manager.restartCapturePipeline(main, failures, "notPlaying");
             launcher.verify(() -> NativeExecutor.restartNativeInstance("Cinema"));
+        }
+    }
+
+    /**
+     * Simulates a watchdog pause with stale FPS data and checks the profile after exhausted retries.
+     *
+     * @param mqttEnabled whether the current profile uses MQTT
+     * @param directory   isolated profile directory
+     * @throws Exception if the test profile cannot be written or read
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void watchdogRestartsAfterSuspendWithoutChangingDirectXCapture(boolean mqttEnabled, @TempDir Path directory) throws Exception {
+        MainSingleton main = new MainSingleton();
+        main.whoAmI = 2;
+        main.profileArg = "Cinema";
+        main.RUNNING = true;
+        main.headlessMode = true;
+        main.config = new Configuration();
+        main.config.setMqttEnable(mqttEnabled);
+        main.config.setCaptureMethod(Configuration.CaptureMethod.DDUPL_DX12.name());
+        Path profile = directory.resolve("2_Cinema.yaml");
+        String original = "captureMethod: DDUPL_DX12\nextraSetting: retained\n";
+        Files.writeString(profile, original);
+        var state = new GrabberSingleton();
+        state.pipe = mock(Pipeline.class);
+        var manager = new GrabberManager();
+        manager.vc = mock(GStreamerGrabber.class);
+        when(manager.vc.getCaptureProfile()).thenReturn(main.profileArg);
+        when(manager.vc.getCaptureMethod()).thenReturn(main.config.getCaptureMethod());
+        var managers = new ManagerSingleton();
+        managers.pipelineStarting = true; // Keep the mocked pipeline available for all retries.
+        var failures = new GrabberManager.CaptureFailures();
+        var retries = new AtomicInteger();
+        var missing = new AtomicReference<String>();
+        var missingTicks = new AtomicInteger();
+        Runnable tick = () -> manager.checkCapturePipeline(main, failures, retries, missing, missingTicks);
+        try (var singleton = mockStatic(MainSingleton.class); var grabbers = mockStatic(GrabberSingleton.class);
+             var services = mockStatic(ManagerSingleton.class); var launcher = mockStatic(NativeExecutor.class);
+             var paths = mockStatic(InstanceConfigurer.class); var displays = mockConstruction(DisplayManager.class,
+                (display, _) -> when(display.getDisplayInfo(anyInt())).thenReturn(mock(DisplayInfo.class)))) {
+            singleton.when(MainSingleton::getInstance).thenReturn(main);
+            grabbers.when(GrabberSingleton::getInstance).thenReturn(state);
+            services.when(ManagerSingleton::getInstance).thenReturn(managers);
+            paths.when(InstanceConfigurer::getConfigPath).thenReturn(directory.toString());
+            main.FPS_PRODUCER_COUNTER = 7;
+            manager.recordWatchdogTick(true, main.FPS_PRODUCER_COUNTER, System.currentTimeMillis() - TimeUnit.SECONDS.toMillis(61));
+            tick.run();
+            tick.run();
+            main.FPS_PRODUCER_COUNTER = 0;
+            for (int i = 1; i < Constants.MAX_PIPELINE_RESTARTS; i++) {
+                tick.run();
+            }
+            launcher.verify(() -> NativeExecutor.restartNativeInstance(any()), never());
+            tick.run();
+            launcher.verify(() -> NativeExecutor.restartNativeInstance(main.profileArg));
+            assertEquals(original, Files.readString(profile));
+            assertEquals(Configuration.CaptureMethod.DDUPL_DX12.name(), main.config.getCaptureMethod());
+        }
+    }
+
+    /**
+     * Checks that a short pause, new frames or a new capture session allow the normal fallback.
+     *
+     * @param pauseMillis time between watchdog ticks in milliseconds
+     * @param freshFrames producer count after the first post-pause tick
+     * @param stopped     whether capture was stopped and started again
+     * @throws Exception if the fallback write cannot be verified
+     */
+    @ParameterizedTest
+    @CsvSource({"60000,0,false", "60001,1,false", "60001,0,true"})
+    void watchdogAllowsFallbackOutsideResumeRecovery(long pauseMillis, int freshFrames, boolean stopped) throws Exception {
+        var main = new MainSingleton();
+        main.profileArg = "Cinema";
+        main.config = new Configuration();
+        var method = Configuration.CaptureMethod.DDUPL_DX11;
+        main.config.setCaptureMethod(method.name());
+        var manager = new GrabberManager();
+        manager.recordWatchdogTick(true, 0, 1000);
+        manager.recordWatchdogTick(true, 0, 1000 + pauseMillis);
+        if (stopped) manager.stopCapture();
+        manager.recordWatchdogTick(true, freshFrames, 1500 + pauseMillis);
+        try (var storage = mockConstruction(StorageManager.class); var launcher = mockStatic(NativeExecutor.class)) {
+            manager.restartWithCompatibleCapture(main, main.profileArg, method.name(), true);
+            verify(storage.constructed().getFirst()).writeCaptureFallback(eq(main.profileArg), eq(method), any());
+            launcher.verify(() -> NativeExecutor.restartNativeInstance(main.profileArg));
         }
     }
 
