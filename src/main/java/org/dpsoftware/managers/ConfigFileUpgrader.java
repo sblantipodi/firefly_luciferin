@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -311,6 +311,21 @@ public record ConfigFileUpgrader(ObjectMapper mapper, String path) {
                 config.setUdpTrafficClass(Constants.DEFAULT_UDP_TRAFFIC_CLASS);
             }
             config.setGamma(Double.parseDouble(Enums.Gamma.GAMMA_22.getGamma()));
+            writeToStorage = true;
+        }
+        return writeToStorage;
+    }
+
+    /**
+     * Update configuration file previous than 3.1.5
+     *
+     * @param config         configuration to update
+     * @param writeToStorage if an update is needed, write to storage
+     * @return true if update is needed
+     */
+    boolean updatePrevious315(Configuration config, boolean writeToStorage) {
+        if (UpgradeManager.versionNumberToNumber(config.getConfigVersion()) < UpgradeManager.versionNumberToNumber("3.1.5")) {
+            config.setCaptureMethod(Configuration.CaptureMethod.AUTO.name());
             writeToStorage = true;
         }
         return writeToStorage;

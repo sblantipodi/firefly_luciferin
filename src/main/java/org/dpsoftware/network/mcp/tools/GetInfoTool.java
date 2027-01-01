@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -74,11 +74,11 @@ public class GetInfoTool extends AbstractMcpTool {
     }
 
     /**
-     * Execute the tool by snapshotting the current runtime statistics on the FX thread.
+     * Take a snapshot of the current runtime statistics.
      *
      * @param arguments unused, retained for interface compatibility
      * @return a text result containing the JSON representation of runtime statistics
-     * @throws Exception if execution on the FX thread fails
+     * @throws Exception if the statistics query fails, times out or cannot be serialized
      */
     @Override
     public ObjectNode execute(JsonNode arguments) throws Exception {

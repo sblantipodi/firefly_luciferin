@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -59,6 +59,8 @@ import java.time.temporal.ChronoUnit;
  */
 @Slf4j
 public class MiscTabController {
+
+    private static final Color DEFAULT_COLOR = Color.rgb(255, 82, 0);
 
     @FXML
     public ColorPicker colorPicker;
@@ -231,7 +233,7 @@ public class MiscTabController {
     }
 
     /**
-     * Init form values
+     * Populate the desktop controls with the default lighting, capture, audio and profile settings.
      */
     void initDefaultValues() {
         gamma.setValue(Constants.GAMMA_DEFAULT);
@@ -260,7 +262,7 @@ public class MiscTabController {
         applyProfileButton.setDisable(true);
         profiles.setDisable(true);
         profiles.setValue(CommonUtility.getWord(LabelKey.DEFAULT));
-        colorPicker.setValue(Constants.DEFAULT_COLOR);
+        colorPicker.setValue(DEFAULT_COLOR);
         smoothingBtn.setDisable(true);
     }
 

@@ -5,6 +5,7 @@ export const state = {
     sectionTitles: {},
     smoothingPresets: {},
     bottomRowLayouts: {},
+    colorCorrection: undefined,
     lastConfig: undefined,
     devices: undefined
 };

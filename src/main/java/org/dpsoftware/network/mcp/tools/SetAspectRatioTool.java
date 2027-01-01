@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -85,11 +85,11 @@ public class SetAspectRatioTool extends AbstractMcpTool {
     }
 
     /**
-     * Validate the requested mode before applying it on the FX thread.
+     * Validate the requested mode and apply it through the shared aspect ratio action.
      *
      * @param arguments input containing an aspectRatio
      * @return applied aspect ratio settings or a validation error
-     * @throws Exception if execution on the FX thread fails
+     * @throws Exception if the update fails, times out or its result cannot be serialized
      */
     @Override
     public ObjectNode execute(JsonNode arguments) throws Exception {

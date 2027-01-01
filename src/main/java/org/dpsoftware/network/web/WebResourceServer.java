@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -47,7 +47,7 @@ public class WebResourceServer {
     private static final String WEBRTC_PREVIEW_JS_RESOURCE = "webrtc-preview.js";
     private static final Set<String> SETTINGS_MODULES = Set.of(
             "set-config-app.js", "set-config-api.js", "set-config-state.js", "set-config-schema.js",
-            "set-config-profiles.js", "set-config-preview.js", "set-config-status.js");
+            "set-config-profiles.js", "set-config-preview.js", "set-config-status.js", "set-config-color-correction.js");
     // Marker replaced at serve time with the Java-side default config server port.
     private static final String PORT_PLACEHOLDER = "__CONFIG_SERVER_DEFAULT_PORT__";
 

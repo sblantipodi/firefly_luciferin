@@ -4,6 +4,13 @@ import {state} from './set-config-state.js';
 import {fetchJson, notifyComboChange, postResponse, removeCubeLut, uploadCubeLut} from './set-config-api.js';
 import {buildForm, collectPayload, fillForm} from './set-config-core.js';
 import {
+    flushColorCorrection,
+    markColorCorrectionSaved,
+    refreshColorCorrectionPreview,
+    setColorCorrectionSaving,
+    wireColorCorrection
+} from './set-config-color-correction.js';
+import {
     applyAutoOutputDevice,
     initColorPicker,
     initializeSatellites,
@@ -22,6 +29,7 @@ import {escapeHtml, showToast, updateEditableComboOptions} from './set-config-ui
 // Saves the form, asking for confirmation only when the server requires a restart.
 async function saveForm() {
     var button = document.getElementById('saveSettings');
+    var temperature = document.getElementById('whiteTemperature');
     var payload;
     try {
         payload = collectPayload();
@@ -39,7 +47,10 @@ async function saveForm() {
         body: JSON.stringify(payload)
     };
     button.disabled = true;
+    temperature.disabled = true;
+    setColorCorrectionSaving(true);
     try {
+        await flushColorCorrection();
         var response = await fetch('setConfig?allowRestart=false', options);
         if (response.status === 409) {
             if (!confirm(state.fieldLabels['web.restartConfirm'] || 'Luciferin needs to restart to apply these settings. Proceed?')) {
@@ -53,6 +64,7 @@ async function saveForm() {
         var result = await response.json();
         if (result.config) {
             state.lastConfig = result.config;
+            markColorCorrectionSaved();
             syncMqttDiscoveryButtons();
         }
         showToast(state.fieldLabels['web.settingsSaved'] || 'Settings saved', 'bg-success text-white');
@@ -63,6 +75,8 @@ async function saveForm() {
         return false;
     } finally {
         button.disabled = false;
+        temperature.disabled = false;
+        setColorCorrectionSaving(false);
     }
 }
 
@@ -101,9 +115,18 @@ function syncMqttDiscoveryButtons() {
     document.getElementById('removeButton').disabled = !enabled;
 }
 
-// Shows the prebuilt board or custom SPI pins required by the selected Ethernet mode.
+// Offers Ethernet-only provisioning for prebuilt boards and custom SPI adapters.
 function syncImprovEthernetFields() {
     var mode = document.getElementById('improvEthernetMode').value;
+    var ethernet = mode === 'ETH_PREBUILT' || mode === 'ETH_CUSTOM_SPI';
+    var disableWifi = document.getElementById('improvDisableWifi');
+    document.getElementById('field-improvDisableWifi').hidden = !ethernet;
+    if (!ethernet) {
+        disableWifi.checked = false;
+    }
+    ['improvSsid', 'improvSsidToggle', 'improvWifiPwd'].forEach(function (id) {
+        document.getElementById(id).disabled = disableWifi.checked;
+    });
     document.getElementById('field-improvEthernetBoard').hidden = mode !== 'ETH_PREBUILT';
     ['improvMi', 'improvMo', 'improvSck', 'improvCs'].forEach(function (id) {
         document.getElementById('field-' + id).hidden = mode !== 'ETH_CUSTOM_SPI';
@@ -137,8 +160,10 @@ function runProvisioning() {
     var value = function (id) {
         return document.getElementById(id).value;
     };
+    var wifiDisabled = document.getElementById('improvDisableWifi').checked;
     var request = {
-        ssid: value('improvSsid'), wifiPassword: value('improvWifiPwd'),
+        wifiDisabled: wifiDisabled,
+        ssid: wifiDisabled ? '' : value('improvSsid'), wifiPassword: wifiDisabled ? '' : value('improvWifiPwd'),
         deviceName: value('improvDeviceName'), comPort: value('improvComPort'),
         baudRate: value('improvBaudrate'), ethernetMode: value('improvEthernetMode'),
         ethernetBoard: value('improvEthernetBoard'), mi: value('improvMi'),
@@ -173,6 +198,7 @@ function wireProvisioning() {
         return option.value;
     }) || []);
     document.getElementById('improvEthernetMode').addEventListener('change', syncImprovEthernetFields);
+    document.getElementById('improvDisableWifi').addEventListener('change', syncImprovEthernetFields);
     document.getElementById('improvProvisionButton').addEventListener('click', runProvisioning);
     document.getElementById('sub-network-provisioning').addEventListener('shown.bs.collapse', refreshProvisioningOptions);
     syncImprovEthernetFields();
@@ -420,6 +446,9 @@ function wireSelectChangeListeners() {
                 var request = el.id === 'resamplingFactor' ? withLivePreviewRestart(change) : change();
                 request.then(function () {
                     if (el.id === 'effect') setMiscLedButton(true);
+                    if (el.id === 'colorMode' || (['gamma', 'gammaLevel'].includes(el.id) && document.getElementById('ccHighlightsOnly')?.checked)) {
+                        refreshColorCorrectionPreview();
+                    }
                 }).catch(function (error) {
                     if (el.id === 'resamplingFactor') {
                         showToast('Unable to update live preview: ' + error.message, 'bg-danger text-white');
@@ -430,7 +459,11 @@ function wireSelectChangeListeners() {
     });
     ['brightness', 'whiteTemperature', 'audioLoopbackGain', 'desiredFramerate'].forEach(function (id) {
         document.getElementById(id).addEventListener('change', function (event) {
-            sendLiveChange(id, event.target.value).catch(function () {
+            sendLiveChange(id, event.target.value).then(function () {
+                if (id === 'brightness' || id === 'whiteTemperature') {
+                    refreshColorCorrectionPreview();
+                }
+            }).catch(function () {
             });
         });
     });
@@ -632,6 +665,7 @@ $(function () {
         audioDevicesPending = !!(data && data.audioDevicesPending);
         state.smoothingPresets = (data && data.smoothingPresets) || {};
         state.bottomRowLayouts = (data && data.bottomRowLayouts) || {};
+        state.colorCorrection = data && data.colorCorrection;
         state.fieldLabels = (data && data.labels) || {};
         buildForm();
         document.getElementById('webMcpServerEnabled').disabled = !!(data && data.headlessMode);
@@ -657,8 +691,22 @@ $(function () {
         document.getElementById('effect').addEventListener('change', syncMiscEffectFields);
         document.getElementById('enableAutomaticGamma').addEventListener('change', function (event) {
             syncGammaControls();
-            sendLiveChange('enableAutomaticGamma', event.target.checked).catch(function () {
+            sendLiveChange('enableAutomaticGamma', event.target.checked).then(function () {
+                if (document.getElementById('ccHighlightsOnly')?.checked) refreshColorCorrectionPreview();
+            }).catch(function () {
             });
+        });
+        var dithering = document.getElementById('dithering');
+        dithering.addEventListener('change', async function () {
+            var enabled = dithering.checked;
+            dithering.disabled = true;
+            try {
+                await sendLiveChange(dithering.id, enabled);
+            } catch {
+                dithering.checked = !enabled;
+            } finally {
+                dithering.disabled = false;
+            }
         });
         wireSmoothingControls();
         wireLdrControls();
@@ -666,6 +714,7 @@ $(function () {
         wireSettingsLogo();
         initColorPicker();
         wireLivePreviewButton();
+        wireColorCorrection();
         wireSelectChangeListeners();
         revealSettingsPage();
         return fetchJson('getConfig', {cache: 'no-store'});

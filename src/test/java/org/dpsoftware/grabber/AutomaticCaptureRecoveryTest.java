@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -26,13 +26,16 @@ import org.dpsoftware.MainSingleton;
 import org.dpsoftware.NativeExecutor;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
+import org.dpsoftware.config.Enums;
 import org.dpsoftware.config.InstanceConfigurer;
+import org.dpsoftware.gui.elements.DisplayInfo;
+import org.dpsoftware.managers.DisplayManager;
 import org.dpsoftware.managers.ManagerSingleton;
 import org.dpsoftware.managers.PipelineManager;
 import org.dpsoftware.managers.StorageManager;
 import org.dpsoftware.utilities.CaptureDeviceUtilities;
-import org.freedesktop.gstreamer.Gst;
-import org.freedesktop.gstreamer.Pipeline;
+import org.freedesktop.gstreamer.*;
+import org.freedesktop.gstreamer.elements.AppSink;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -48,9 +51,11 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -101,6 +106,7 @@ class AutomaticCaptureRecoveryTest {
         main.whoAmI = 2;
         main.profileArg = "Cinema";
         main.headlessMode = true;
+        main.RUNNING = true;
         main.config = new Configuration();
         main.config.setCaptureMethod(method);
         Path profile = directory.resolve("2_Cinema.yaml");
@@ -131,6 +137,92 @@ class AutomaticCaptureRecoveryTest {
             assertEquals(original, Files.readString(profile));
             manager.restartCapturePipeline(main, failures, "notPlaying");
             launcher.verify(() -> NativeExecutor.restartNativeInstance("Cinema"));
+        }
+    }
+
+    /**
+     * Simulates a watchdog pause with stale FPS data and checks the profile after exhausted retries.
+     *
+     * @param mqttEnabled whether the current profile uses MQTT
+     * @param directory   isolated profile directory
+     * @throws Exception if the test profile cannot be written or read
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void watchdogRestartsAfterSuspendWithoutChangingDirectXCapture(boolean mqttEnabled, @TempDir Path directory) throws Exception {
+        MainSingleton main = new MainSingleton();
+        main.whoAmI = 2;
+        main.profileArg = "Cinema";
+        main.RUNNING = true;
+        main.headlessMode = true;
+        main.config = new Configuration();
+        main.config.setMqttEnable(mqttEnabled);
+        main.config.setCaptureMethod(Configuration.CaptureMethod.DDUPL_DX12.name());
+        Path profile = directory.resolve("2_Cinema.yaml");
+        String original = "captureMethod: DDUPL_DX12\nextraSetting: retained\n";
+        Files.writeString(profile, original);
+        var state = new GrabberSingleton();
+        state.pipe = mock(Pipeline.class);
+        var manager = new GrabberManager();
+        manager.vc = mock(GStreamerGrabber.class);
+        when(manager.vc.getCaptureProfile()).thenReturn(main.profileArg);
+        when(manager.vc.getCaptureMethod()).thenReturn(main.config.getCaptureMethod());
+        var managers = new ManagerSingleton();
+        managers.pipelineStarting = true; // Keep the mocked pipeline available for all retries.
+        var failures = new GrabberManager.CaptureFailures();
+        var retries = new AtomicInteger();
+        var missing = new AtomicReference<String>();
+        var missingTicks = new AtomicInteger();
+        Runnable tick = () -> manager.checkCapturePipeline(main, failures, retries, missing, missingTicks);
+        try (var singleton = mockStatic(MainSingleton.class); var grabbers = mockStatic(GrabberSingleton.class);
+             var services = mockStatic(ManagerSingleton.class); var launcher = mockStatic(NativeExecutor.class);
+             var paths = mockStatic(InstanceConfigurer.class); var displays = mockConstruction(DisplayManager.class,
+                (display, _) -> when(display.getDisplayInfo(anyInt())).thenReturn(mock(DisplayInfo.class)))) {
+            singleton.when(MainSingleton::getInstance).thenReturn(main);
+            grabbers.when(GrabberSingleton::getInstance).thenReturn(state);
+            services.when(ManagerSingleton::getInstance).thenReturn(managers);
+            paths.when(InstanceConfigurer::getConfigPath).thenReturn(directory.toString());
+            main.FPS_PRODUCER_COUNTER = 7;
+            manager.recordWatchdogTick(true, main.FPS_PRODUCER_COUNTER, System.currentTimeMillis() - TimeUnit.SECONDS.toMillis(61));
+            tick.run();
+            tick.run();
+            main.FPS_PRODUCER_COUNTER = 0;
+            for (int i = 1; i < Constants.MAX_PIPELINE_RESTARTS; i++) {
+                tick.run();
+            }
+            launcher.verify(() -> NativeExecutor.restartNativeInstance(any()), never());
+            tick.run();
+            launcher.verify(() -> NativeExecutor.restartNativeInstance(main.profileArg));
+            assertEquals(original, Files.readString(profile));
+            assertEquals(Configuration.CaptureMethod.DDUPL_DX12.name(), main.config.getCaptureMethod());
+        }
+    }
+
+    /**
+     * Checks that a short pause, new frames or a new capture session allow the normal fallback.
+     *
+     * @param pauseMillis time between watchdog ticks in milliseconds
+     * @param freshFrames producer count after the first post-pause tick
+     * @param stopped     whether capture was stopped and started again
+     * @throws Exception if the fallback write cannot be verified
+     */
+    @ParameterizedTest
+    @CsvSource({"60000,0,false", "60001,1,false", "60001,0,true"})
+    void watchdogAllowsFallbackOutsideResumeRecovery(long pauseMillis, int freshFrames, boolean stopped) throws Exception {
+        var main = new MainSingleton();
+        main.profileArg = "Cinema";
+        main.config = new Configuration();
+        var method = Configuration.CaptureMethod.DDUPL_DX11;
+        main.config.setCaptureMethod(method.name());
+        var manager = new GrabberManager();
+        manager.recordWatchdogTick(true, 0, 1000);
+        manager.recordWatchdogTick(true, 0, 1000 + pauseMillis);
+        if (stopped) manager.stopCapture();
+        manager.recordWatchdogTick(true, freshFrames, 1500 + pauseMillis);
+        try (var storage = mockConstruction(StorageManager.class); var launcher = mockStatic(NativeExecutor.class)) {
+            manager.restartWithCompatibleCapture(main, main.profileArg, method.name(), true);
+            verify(storage.constructed().getFirst()).writeCaptureFallback(eq(main.profileArg), eq(method), any());
+            launcher.verify(() -> NativeExecutor.restartNativeInstance(main.profileArg));
         }
     }
 
@@ -256,6 +348,7 @@ class AutomaticCaptureRecoveryTest {
     void watchdogStopsFrameGenerationBeforeReplayingTheExistingPipeline() throws Exception {
         MainSingleton main = new MainSingleton();
         main.headlessMode = true;
+        main.RUNNING = true;
         GrabberSingleton state = new GrabberSingleton();
         Pipeline pipeline = mock(Pipeline.class);
         state.pipe = pipeline;
@@ -275,6 +368,85 @@ class AutomaticCaptureRecoveryTest {
         lifecycle.verify(grabber).configureCaptureCaps();
         lifecycle.verify(pipeline).play();
         assertSame(grabber, manager.vc);
+    }
+
+    /**
+     * Check the source caps sent to GStreamer when a live quality change races with pipeline disposal.
+     */
+    @ParameterizedTest
+    @CsvSource({"USB_VIDEO,true", "USB_VIDEO_OPENGL,true", "USB_VIDEO_OPENGL,false", "WIN_USB_VIDEO,false"})
+    void qualityChangeRebuildsUsbSourceWithCurrentCaps(Configuration.CaptureMethod method, boolean disposed) {
+        MainSingleton main = new MainSingleton();
+        main.headlessMode = true;
+        main.RUNNING = true;
+        main.config = new Configuration();
+        main.config.setCaptureMethod(method.name());
+        main.config.setScreenResX(3840);
+        main.config.setScreenResY(2160);
+        main.config.setOsScaling(100);
+        var device = new CaptureDeviceUtilities.CaptureDevice("/dev/video0", "USB capture", 0);
+        var mjpeg = new CaptureDeviceUtilities.PixelFormat("MJPG");
+        var fair = new CaptureDeviceUtilities.Resolution(960, 540);
+        var source = new CaptureDeviceUtilities.Resolution(3840, 2160);
+        fair.getFps().add(60);
+        source.getFps().add(30);
+        mjpeg.getResolutions().addAll(List.of(fair, source));
+        device.getFormats().add(mjpeg);
+        var state = new GrabberSingleton();
+        var manager = new GrabberManager();
+        var failures = new GrabberManager.CaptureFailures();
+        var descriptions = new ArrayList<String>();
+        var previousMatrix = GStreamerGrabber.ledMatrix;
+        boolean windows = method == Configuration.CaptureMethod.WIN_USB_VIDEO;
+        try (var singleton = mockStatic(MainSingleton.class); var grabbers = mockStatic(GrabberSingleton.class);
+             var os = mockStatic(NativeExecutor.class); var devices = mockStatic(CaptureDeviceUtilities.class, CALLS_REAL_METHODS);
+             var factories = mockStatic(ElementFactory.class); var elements = mockStatic(Element.class);
+             var parser = mockStatic(GrabberManager.class); var pipelines = mockConstruction(Pipeline.class);
+             var sinks = mockConstruction(GStreamerGrabber.class, (sink, _) -> {
+                 sink.videosink = mock(AppSink.class);
+                 when(sink.getElement()).thenReturn(sink.videosink);
+             })) {
+            singleton.when(MainSingleton::getInstance).thenReturn(main);
+            grabbers.when(GrabberSingleton::getInstance).thenReturn(state);
+            os.when(NativeExecutor::isWindows).thenReturn(windows);
+            os.when(NativeExecutor::isLinux).thenReturn(!windows);
+            devices.when(CaptureDeviceUtilities::discover).thenReturn(List.of(device));
+            factories.when(() -> ElementFactory.find(anyString())).thenReturn(mock(ElementFactory.class));
+            elements.when(() -> Element.linkMany(any(Element[].class))).thenReturn(true);
+            parser.when(() -> GrabberManager.parseCaptureBin(anyString())).thenAnswer(invocation -> {
+                descriptions.add(invocation.getArgument(0));
+                return mock(Bin.class);
+            });
+
+            main.config.setResamplingFactor(Enums.ResamplingFactor.FAIR.getResamplingFactorValue());
+            main.config.setCaptureDevice(CaptureDeviceUtilities.findPixelFormat(device.getFriendlyName(), main.config));
+            manager.restartCapturePipeline(main, failures, "pipeNull");
+            assertTrue(descriptions.getFirst().contains("image/jpeg,width=960,height=540,framerate=60/1"));
+            if (disposed) {
+                // The capture scheduler can dispose the stopped pipeline before the delayed restart.
+                state.pipe = null;
+                manager.bin = null;
+                manager.vc = null;
+            }
+            main.config.setResamplingFactor(Enums.ResamplingFactor.NATIVE.getResamplingFactorValue());
+            main.config.setCaptureDevice(CaptureDeviceUtilities.findPixelFormat(device.getFriendlyName(), main.config));
+            manager.restartCapturePipeline(main, failures, disposed ? "pipeNull" : "notPlaying");
+            assertEquals(2, descriptions.size());
+            if (!disposed) {
+                verify(pipelines.constructed().getFirst()).dispose();
+                verify(sinks.constructed().getFirst()).stopFrameGeneration();
+            }
+            assertTrue(descriptions.getLast().contains("image/jpeg,width=3840,height=2160,framerate=30/1"), descriptions::getLast);
+            if (method == Configuration.CaptureMethod.USB_VIDEO_OPENGL) {
+                assertTrue(descriptions.getFirst().contains("GLMemory),width=480,height=270,"));
+                assertTrue(descriptions.getLast().contains("GLMemory),width=3840,height=2160,"));
+            }
+            manager.restartCapturePipeline(main, failures, "tooManyRetries");
+            assertEquals(2, pipelines.constructed().size());
+            verify(sinks.constructed().getLast()).configureCaptureCaps();
+        } finally {
+            GStreamerGrabber.ledMatrix = previousMatrix;
+        }
     }
 
     @ParameterizedTest

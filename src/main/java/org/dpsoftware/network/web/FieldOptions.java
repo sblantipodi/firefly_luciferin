@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -309,6 +309,7 @@ public record FieldOptions(List<Option> options, String type) {
         labels.put("mqttDiscoveryActions", CommonUtility.getWord("web.addToSmartSystems"));
         labels.put("improvContext", CommonUtility.getWord("fxml.mqtttab.improv.context"));
         labels.put("improvSsid", CommonUtility.getWord("fxml.improv.wifi"));
+        labels.put("improvDisableWifi", CommonUtility.getWord("fxml.improv.disable.wifi"));
         labels.put("improvWifiPwd", CommonUtility.getWord("fxml.improv.pwd"));
         labels.put("improvDeviceName", CommonUtility.getWord("fxml.devicestab.device.name"));
         labels.put("improvEthernetMode", CommonUtility.getWord("web.provisioning.ethernet"));
@@ -345,6 +346,7 @@ public record FieldOptions(List<Option> options, String type) {
         labels.put(WebFieldNames.BRIGHTNESS_LIMITER, CommonUtility.getWord("fxml.eyecare.brightness.limiter"));
         labels.put(WebFieldNames.ENABLE_AUTOMATIC_GAMMA, CommonUtility.getWord("fxml.gamma.enable.automatic"));
         labels.put(WebFieldNames.GAMMA_LEVEL, CommonUtility.getWord("fxml.gamma.brightness.floor"));
+        labels.put(WebFieldNames.DITHERING, CommonUtility.getWord("fxml.gamma.dithering"));
         labels.put(WebFieldNames.CHECK_FULL_SCREEN, CommonUtility.getWord("fxml.profile.fullscreen.cb"));
         labels.put(WebFieldNames.GPU_THRESHOLD, CommonUtility.getWord("fxml.profile.gpu"));
         labels.put(WebFieldNames.CPU_THRESHOLD, CommonUtility.getWord("fxml.profile.cpu"));
@@ -412,7 +414,7 @@ public record FieldOptions(List<Option> options, String type) {
         titles.put("profiles", CommonUtility.getWord("fxml.misctab.profiles"));
         titles.put(WebFieldNames.SECTION_DEVICES, CommonUtility.getWord("fxml.setting.devices"));
         titles.put(WebFieldNames.SECTION_DISPLAY, CommonUtility.getWord("fxml.ledsconfigtab.display"));
-        titles.put(WebFieldNames.SECTION_COLOR_CORR, CommonUtility.getWord("fxml.misctab.colorcorrection"));
+        titles.put(WebFieldNames.SECTION_COLOR_CORR, CommonUtility.getWord("web.colorCorrection.title"));
         titles.put(WebFieldNames.SECTION_EYE_CARE, CommonUtility.getWord("fxml.misctab.eyecare"));
         titles.put("advancedEyeCare", CommonUtility.getWord("fxml.eyecare.title"));
         titles.put(WebFieldNames.SECTION_GAMMA, CommonUtility.getWord("fxml.gamma.title"));

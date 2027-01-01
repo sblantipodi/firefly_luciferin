@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -70,6 +70,9 @@ import java.util.stream.Collectors;
 @Getter
 @NoArgsConstructor
 public class UpgradeManager {
+
+    private static final String GZIP_EXTENSION = ".gz";
+    private static final String OTA_SIGNATURE_HEADER = "X-Luciferin-OTA-Signed";
 
     String latestReleaseStr = "";
     private Runnable onCheckComplete = () -> {
@@ -381,6 +384,31 @@ public class UpgradeManager {
     }
 
     /**
+     * Sends {@code GET /update} to detect whether the firmware currently running
+     * on the device verifies OTA signatures. It must reply with HTTP 200 and
+     * the header {@code X-Luciferin-OTA-Signed: 1} to advertise this capability.
+     * Other HTTP responses select the legacy upload format. A connection error
+     * stops the update.
+     *
+     * @param deviceIp address of the device whose OTA capability is being checked
+     * @return {@code true} if HTTP 200 includes the expected header and value
+     * @throws IOException        if the device request fails
+     * @throws URISyntaxException if the device address does not form a valid URL
+     */
+    private static boolean requiresSignedOta(String deviceIp) throws IOException, URISyntaxException {
+        String url = Constants.UPGRADE_URL.replace("{0}", deviceIp);
+        HttpURLConnection connection = (HttpURLConnection) new URI(url).toURL().openConnection();
+        connection.setConnectTimeout(Constants.HTTP_UPGRADE_TIMEOUT);
+        connection.setReadTimeout(Constants.HTTP_UPGRADE_READ_TIMEOUT);
+        try {
+            return connection.getResponseCode() == HttpURLConnection.HTTP_OK
+                    && "1".equals(connection.getHeaderField(OTA_SIGNATURE_HEADER));
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    /**
      * Execute the firmware upgrade on the microcontroller
      *
      * @param glowWormDevice       device info
@@ -402,18 +430,8 @@ public class UpgradeManager {
                 if (Enums.SupportedDevice.ESP32_S3_CDC.name().equals(glowWormDevice.getDeviceBoard())) {
                     filename = filename.replace(Constants.CDC_DEVICE, "");
                 }
-                downloadFile(filename);
-                Path localFile = Paths.get(InstanceConfigurer.getConfigPath() + File.separator + filename);
-                Path target = localFile;
-                // Compress firmware on ESP8266, OTA max upload size is 480Kb
-                if (Enums.SupportedDevice.ESP8266.name().equals(glowWormDevice.getDeviceBoard())) {
-                    try {
-                        target = Paths.get(InstanceConfigurer.getConfigPath() + File.separator + filename + ".gz");
-                        StorageManager.compressGzip(localFile, target);
-                    } catch (IOException e) {
-                        log.error(e.getMessage());
-                    }
-                }
+                boolean esp8266Ota = !downloadFirmwareOnly && deviceName == Enums.SupportedDevice.ESP8266;
+                Path target = downloadFirmwareImage(filename, esp8266Ota, glowWormDevice.getDeviceIP());
                 if (!downloadFirmwareOnly) {
                     postDataToMicrocontroller(glowWormDevice, target);
                 }
@@ -426,6 +444,47 @@ public class UpgradeManager {
             }
         } catch (IOException | URISyntaxException e) {
             log.error(e.getMessage());
+        }
+    }
+
+    /**
+     * Downloads the firmware image for the selected device and update method.
+     * For ESP8266 OTA, {@link #requiresSignedOta(String)} checks the firmware
+     * currently running on the device. If it advertises signature verification,
+     * download the published {@code .bin.gz} and keep it byte for byte because
+     * the signature covers the compressed payload. For a legacy receiver,
+     * download the {@code .bin} and compress it locally so its bootloader
+     * receives the standard gzip footer.
+     *
+     * @param filename   name of the published firmware asset before adding {@code .gz}
+     * @param esp8266Ota whether the firmware will be installed via ESP8266 OTA
+     * @param deviceIp   address of the device receiving the update
+     * @return local path of the downloaded or locally compressed firmware image
+     * @throws IOException        if querying the device or downloading the firmware fails
+     * @throws URISyntaxException if the device or firmware download URL is invalid
+     */
+    private Path downloadFirmwareImage(String filename, boolean esp8266Ota, String deviceIp) throws IOException, URISyntaxException {
+        Path configDirectory = Paths.get(InstanceConfigurer.getConfigPath());
+        Path raw = configDirectory.resolve(filename);
+        if (!esp8266Ota) {
+            downloadFile(filename);
+            return raw;
+        }
+
+        String compressedFilename = filename + GZIP_EXTENSION;
+        Path compressed = configDirectory.resolve(compressedFilename);
+        if (requiresSignedOta(deviceIp)) {
+            downloadFile(compressedFilename);
+            return compressed;
+        }
+
+        downloadFile(filename);
+        try {
+            StorageManager.compressGzip(raw, compressed);
+            return compressed;
+        } catch (IOException compressionError) {
+            log.error(compressionError.getMessage());
+            return raw;
         }
     }
 

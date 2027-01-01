@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -883,6 +883,8 @@ public class Enums {
         ETH_BOARD_TETH_LITE_S3("T-ETH Lite ESP32-S3", 102),
         ETH_BOARD_QUINLED_32("QuinLed-ESP32-Ethernet", 1),
         ETH_BOARD_QUINLED_OCTA_32("QuinLed-Dig-Octa Brainboard-32-8L and LilyGO-T-ETH-POE", 2),
+        ETH_BOARD_QUINLED_V4("QuinLED Dig-Uno/Quad v4", 14),
+        ETH_BOARD_QUINLED_OCTA_V4("QuinLED Dig-Octa 32-8L v4", 15),
         ETH_BOARD_LILYGO_32("LilyGO-T-POE-Pro", 7),
         ETH_BOARD_WT32("WT32-ETH01", 3),
         ETH_BOARD_ESP32_KIT("ESP32-ETHERNET-KIT-VE", 4),

@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1" name="viewport">
+<title>Firefly Luciferin · Dithering test</title>
+<style>
+    :root {
+        color-scheme: dark;
+        font: 16px/1.5 system-ui, sans-serif;
+        background: Canvas;
+        color: CanvasText;
+    }
+
+    * {
+        box-sizing: border-box;
+    }
+
+    body {
+        margin: 0;
+    }
+
+    main {
+        width: min(670px, 100%);
+        margin: 5vh auto;
+        padding: 18px;
+    }
+
+    h1 {
+        font-size: 1.65rem;
+        line-height: 1.2;
+        margin: 0 0 12px;
+    }
+
+    p {
+        margin: 8px 0 18px;
+    }
+
+    .muted, dt {
+        color: color-mix(in srgb, CanvasText 73%, Canvas);
+    }
+
+    .line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+    }
+
+    button, select {
+        font: inherit;
+        color: inherit;
+        background: ButtonFace;
+        border: 1px solid GrayText;
+        border-radius: 9px;
+        min-height: 46px;
+        padding: 8px 14px;
+        cursor: pointer;
+    }
+
+    select {
+        flex: 1;
+        min-width: 0;
+    }
+
+    button:hover {
+        border-color: CanvasText;
+    }
+
+    #start {
+        width: 100%;
+        color: HighlightText;
+        background: Highlight;
+        border: 0;
+        font-weight: 600;
+    }
+
+    #swatch {
+        height: 128px;
+        margin: 14px 0;
+        border-radius: 12px;
+        border: 1px solid color-mix(in srgb, CanvasText 22%, Canvas);
+    }
+
+    dl {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+        gap: 14px;
+    }
+
+    dt {
+        font-size: 0.88rem;
+    }
+
+    dd {
+        margin: 2px 0;
+        font-variant-numeric: tabular-nums;
+    }
+
+    #screen {
+        position: fixed;
+        inset: 0;
+        cursor: none;
+    }
+
+    body.testing {
+        overflow: hidden;
+    }
+
+    body.testing main {
+        display: none;
+    }
+
+    @media (max-width: 490px) {
+        select {
+            flex-basis: 100%;
+            order: -1;
+        }
+
+        .line button {
+            flex: 1;
+        }
+    }
+</style>
+<main>
+    <h1>Dithering test</h1>
+    <p class="muted">Bias lighting · SDR · Fixed gamma 2.2 · LED brightness 100% · Brightness threshold 0%</p>
+    <div class="line">
+        <button aria-label="Previous color" id="prev">←</button>
+        <select aria-label="Test color" id="samples"></select>
+        <button aria-label="Next color" id="next">→</button>
+    </div>
+    <div id="swatch"></div>
+    <div aria-live="polite">
+        <dl>
+            <div>
+                <dt>On-screen RGB</dt>
+                <dd id="inputRgb"></dd>
+            </div>
+            <div>
+                <dt>LEDs without dithering</dt>
+                <dd id="rounded"></dd>
+            </div>
+            <div>
+                <dt>Ideal average LED RGB</dt>
+                <dd id="ideal"></dd>
+            </div>
+        </dl>
+        <p id="observe"></p>
+    </div>
+    <button id="start">Start full-screen test</button>
+    <p class="muted">Toggle dithering in Firefly. Use ← and → to browse all samples. Keys 1–9 jump to the first nine
+        samples. Press Esc or click to return here.</p>
+    <p hidden id="fallback">The browser blocked full-screen mode. Press F11 and try again.</p>
+</main>
+<div hidden id="screen"></div>
+<script>
+    const tests = [
+        ['Warm gray', '100E0E', 'With dithering off, the glow is pure red. Turn it on and look for a nearly neutral glow with a slight warmth.'],
+        ['Cool gray', '0E0E10', 'Check whether the blue cast softens while the glow stays slightly cool.'],
+        ['Dark amber', '100C08', 'Look for a warm amber glow instead of pure red.'],
+        ['Gray 14', '0E0E0E', 'With dithering off, the strip goes dark. With dithering on, look for a faint neutral glow. Compare it with sample 5.'],
+        ['Gray 15', '0F0F0F', 'Switch between samples 4 and 5. With dithering on, the difference in brightness should be much smaller.'],
+        ['Greenish gray', '181918', 'Check whether the green becomes less intense while the gray keeps a slight green tint.'],
+        ['Midnight blue', '080C10', 'Look for a lighter blue tint instead of pure blue.'],
+        ['Black', '000000', 'With the threshold at zero, the LEDs should stay off with dithering on and off.'],
+        ['Uniform midtone', '968C82', 'Over USB, compare the frame rate with dithering on and off. The hue should barely change.'],
+        ['Near-black gray', '080808', 'Look for sparse neutral pinpoints with dithering on. The whole strip may still appear dark from a distance.'],
+        ['Gray 12', '0C0C0C', 'Compare with near-black gray and gray 14. Look for an increase in the number of lit LEDs.'],
+        ['Gray 20', '141414', 'Compare with gray 15. With dithering on, look for a brighter neutral glow.'],
+        ['Gray 32', '202020', 'Check that the brighter gray stays neutral as the brightness becomes more uniform.'],
+        ['Deep teal', '061014', 'Check whether the blue glow picks up a hint of green.'],
+        ['Dark mint', '081610', 'Look for a cool green glow with a little blue.'],
+        ['Dark olive', '161308', 'Check whether the green and red stay in balance and produce an olive tint.'],
+        ['Deep violet', '11091B', 'Look for a violet glow and note whether the red component becomes easier to see.'],
+        ['Dark rose', '1C0B13', 'Check whether the blue component gives the red glow a rose tint.'],
+        ['Copper', '2A190F', 'Check whether the faint blue component softens the orange glow.'],
+        ['Slate blue', '304050', 'Compare the hue across a broader area of the wall at this higher intensity.'],
+        ['Bright peach', 'C09070', 'Check how closely the hue and brightness match between the two runs at this brighter level.']
+    ];
+    const samples = document.getElementById('samples');
+    const screenArea = document.getElementById('screen');
+    const start = document.getElementById('start');
+    tests.forEach(([name, hex], index) => {
+        samples.add(new Option((index + 1) + ' · ' + name + ' · #' + hex, index));
+    });
+
+    function show(index) {
+        const position = (index + tests.length) % tests.length;
+        samples.selectedIndex = position;
+        const [name, hex, note] = tests[position];
+        const rgb = hex.match(/../g).map(pair => parseInt(pair, 16));
+        const corrected = rgb.map(value => 255 * (value / 255) ** 2.2);
+        document.getElementById('inputRgb').textContent = rgb.join(' · ');
+        document.getElementById('rounded').textContent = corrected.map(Math.round).join(' · ');
+        document.getElementById('ideal').textContent = corrected.map(v => v.toFixed(3)).join(' · ');
+        document.getElementById('observe').textContent = note;
+        document.getElementById('swatch').style.backgroundColor = '#' + hex;
+        screenArea.style.backgroundColor = '#' + hex;
+        document.title = name + ' · #' + hex + ' · Firefly Luciferin';
+    }
+
+    function closeTest() {
+        screenArea.hidden = true;
+        document.body.classList.remove('testing');
+        start.focus();
+    }
+
+    function exitTest() {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else closeTest();
+    }
+
+    start.addEventListener('click', async () => {
+        screenArea.hidden = false;
+        document.body.classList.add('testing');
+        try {
+            await screenArea.requestFullscreen();
+        } catch {
+            document.getElementById('fallback').hidden = false;
+        }
+    });
+    document.addEventListener('fullscreenchange', () => {
+        if (!document.fullscreenElement) closeTest();
+    });
+    screenArea.addEventListener('click', exitTest);
+    samples.addEventListener('change', () => show(samples.selectedIndex));
+    document.getElementById('prev').addEventListener('click', () => show(samples.selectedIndex - 1));
+    document.getElementById('next').addEventListener('click', () => show(samples.selectedIndex + 1));
+    document.addEventListener('keydown', event => {
+        if (event.ctrlKey || event.altKey || event.metaKey) return;
+        if (event.target === samples && screenArea.hidden) return;
+        if (event.key === 'Escape' && !screenArea.hidden) exitTest();
+        else if (event.key === 'ArrowLeft') show(samples.selectedIndex - 1);
+        else if (event.key === 'ArrowRight') show(samples.selectedIndex + 1);
+        else if (/^[1-9]$/.test(event.key)) show(Number(event.key) - 1);
+        else return;
+        event.preventDefault();
+    });
+    show(0);
+</script>
+</html>

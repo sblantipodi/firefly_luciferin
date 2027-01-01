@@ -3,11 +3,11 @@
 <?import javafx.geometry.*?>
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
-<AnchorPane xmlns:fx="http://javafx.com/fxml/1" minHeight="0.0" minWidth="0.0" prefHeight="187.0" prefWidth="330.0"
+<AnchorPane xmlns:fx="http://javafx.com/fxml/1" minHeight="0.0" minWidth="0.0" prefHeight="217.0" prefWidth="330.0"
             styleClass="roundedBordersDialog" stylesheets="@css/main.css" xmlns="http://javafx.com/javafx/17.0.12"
             fx:controller="org.dpsoftware.gui.controllers.GammaDialogController">
 
-    <GridPane alignment="CENTER" prefHeight="187.0" prefWidth="330.0">
+    <GridPane alignment="CENTER" prefHeight="217.0" prefWidth="330.0">
         <columnConstraints>
             <ColumnConstraints hgrow="SOMETIMES" maxWidth="204.66666666666666" minWidth="10.0" prefWidth="141.4"/>
             <ColumnConstraints hgrow="SOMETIMES" maxWidth="150.6" minWidth="10.0" prefWidth="148.6"/>
@@ -15,6 +15,7 @@
         <rowConstraints>
             <RowConstraints minHeight="10.0" prefHeight="10.0" vgrow="SOMETIMES"/>
             <RowConstraints minHeight="10.0" prefHeight="1.0" vgrow="SOMETIMES"/>
+            <RowConstraints minHeight="10.0" prefHeight="30.0" vgrow="SOMETIMES"/>
             <RowConstraints minHeight="10.0" prefHeight="30.0" vgrow="SOMETIMES"/>
             <RowConstraints minHeight="10.0" prefHeight="30.0" vgrow="SOMETIMES"/>
             <RowConstraints minHeight="10.0" prefHeight="30.0" vgrow="SOMETIMES"/>
@@ -28,6 +29,9 @@
         <Label text="%fxml.gamma.brightness.floor" wrapText="true" GridPane.rowIndex="3"/>
         <ComboBox fx:id="gammaLevel" prefHeight="26.0" prefWidth="146.0" GridPane.columnIndex="1"
                   GridPane.halignment="RIGHT" GridPane.rowIndex="3"/>
+        <Label text="%fxml.gamma.dithering" wrapText="true" GridPane.rowIndex="4"/>
+        <CheckBox fx:id="dithering" mnemonicParsing="false" GridPane.columnIndex="1"
+                  GridPane.halignment="RIGHT" GridPane.rowIndex="4"/>
         <Label alignment="CENTER" contentDisplay="CENTER" prefHeight="18.0" prefWidth="334.0"
                style="-fx-font-weight: bold;" text="%fxml.gamma.title" textAlignment="CENTER" wrapText="true"
                GridPane.columnSpan="2" GridPane.halignment="CENTER" GridPane.valignment="TOP">
@@ -40,7 +44,7 @@
         </Label>
         <Separator prefHeight="0.1" prefWidth="200.0" styleClass="separator" GridPane.columnSpan="2"
                    GridPane.rowIndex="1"/>
-        <HBox prefHeight="100.0" prefWidth="200.0" GridPane.rowIndex="4" GridPane.valignment="BOTTOM">
+        <HBox prefHeight="100.0" prefWidth="200.0" GridPane.rowIndex="5" GridPane.valignment="BOTTOM">
             <Button fx:id="okButton" minWidth="60.0" mnemonicParsing="false" onMouseClicked="#saveAndClose"
                     text="%fxml.dialog.ok">
                 <HBox.margin>
@@ -54,7 +58,7 @@
                 </HBox.margin>
             </Button>
         </HBox>
-        <HBox alignment="TOP_RIGHT" prefHeight="100.0" prefWidth="200.0" GridPane.columnIndex="1" GridPane.rowIndex="4">
+        <HBox alignment="TOP_RIGHT" prefHeight="100.0" prefWidth="200.0" GridPane.columnIndex="1" GridPane.rowIndex="5">
             <Button fx:id="cancelButton" contentDisplay="TOP" minWidth="60.0" mnemonicParsing="false"
                     onMouseClicked="#close" prefHeight="25.0" text="%fxml.dialog.cancel">
                 <HBox.margin>

@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -267,8 +267,9 @@ public final class MiscTabOptions {
      *
      * @param config running configuration
      * @param field  edited field name
-     * @param value  new field value
+     * @param value  JSON value supplied by the web control, with color temperature expressed in kelvin
      * @return true when this field belongs to the Misc tab
+     * @throws IllegalArgumentException if the supplied value is invalid for a Misc field
      */
     public static boolean applyWebChange(Configuration config, String field, JsonNode value) {
         if (!Set.of("toggleLed", "effect", "colorMode", "gamma", "brightness", "whiteTemperature",
@@ -324,7 +325,8 @@ public final class MiscTabOptions {
             }
             case "whiteTemperature" -> {
                 double kelvin = Double.parseDouble(text);
-                if (kelvin < 2000 || kelvin > 11000) throw new IllegalArgumentException("Invalid color temperature");
+                if (!ColorCorrectionOptions.TEMPERATURE.contains(kelvin))
+                    throw new IllegalArgumentException("Invalid color temperature");
                 config.setWhiteTemperature(storedWhiteTemperature(kelvin));
                 publishLedState(config, false);
             }

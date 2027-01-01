@@ -29,7 +29,7 @@ body:
     id: firmware-type
     attributes:
       label: Firmware type
-      description: What firmwareare you running?
+      description: What firmware are you running?
       options:
         - FULL
         - LIGHT
@@ -43,6 +43,18 @@ body:
         - WiFi Stream
         - MQTT Stream
         - USB
+  - type: dropdown
+    id: installation-type
+    attributes:
+      label: Operating system and installation type
+      description: Which OS are you running and how did you install Firefly Luciferin?
+      options:
+        - Windows - exe
+        - Windows - winget
+        - Linux - deb
+        - Linux - rpm
+        - Linux - Flatpak
+        - Linux - Snap
     validations:
       required: true
   - type: textarea
@@ -55,7 +67,7 @@ body:
   - type: textarea
     id: config
     attributes:
-      label: Fiefly Luciferin config file
+      label: Firefly Luciferin config file
       description: Please copy and paste your Firefly Luciferin config file.
       placeholder: You can find your config file in ~(Documents or .config)\FireflyLuciferin\FireflyLuciferin.yaml file. Please remove your MQTT password if you don't want to share it
       render: shell

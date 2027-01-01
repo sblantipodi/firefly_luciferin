@@ -32,7 +32,8 @@
 }
 
 .roundedBordersDialog {
-    -fx-background-color: #292d33;
+    -dialog-surface: #292d33 !important;
+    -fx-background-color: -dialog-surface;
     -fx-border-color: #646a73 !important;
     -fx-border-width: 2 !important;
 }

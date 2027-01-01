@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -46,11 +46,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.Optional;
-import java.util.ResourceBundle;
+import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -264,12 +260,18 @@ class UpgradeManagerTest {
      *
      * @param alpha        whether to use the alpha firmware channel
      * @param uploadStatus HTTP status returned by the simulated firmware upload endpoint
+     * @param board        firmware board reported by the device
+     * @param signed       whether the simulated ESP8266 requires signed OTA
      * @param downloads    temporary directory containing the firmware image
      * @throws Exception if the local HTTP server or firmware fixture cannot be prepared
      */
     @ParameterizedTest
-    @CsvSource({"false, 200", "true, 500"})
-    void firmwareUpdateWithoutMqttUsesFirmwareHttpProtocol(boolean alpha, int uploadStatus, @TempDir Path downloads) throws Exception {
+    @CsvSource({"false, 200, ESP32, false", "true, 500, ESP32, false",
+            "false, 200, ESP8266, false", "false, 200, ESP8266, true"})
+    void firmwareUpdateWithoutMqttUsesFirmwareHttpProtocol(boolean alpha, int uploadStatus, String board,
+                                                           boolean signed, @TempDir Path downloads) throws Exception {
+        boolean esp8266 = "ESP8266".equals(board);
+        String deviceVersion = esp8266 ? "6.0.0" : "5.0.0";
         record Request(String method, URI uri, String contentType, byte[] body) {
         }
         List<Request> requests = new CopyOnWriteArrayList<>();
@@ -278,15 +280,24 @@ class UpgradeManagerTest {
             try (exchange) {
                 requests.add(new Request(exchange.getRequestMethod(), exchange.getRequestURI(),
                         exchange.getRequestHeaders().getFirst("Content-Type"), exchange.getRequestBody().readAllBytes()));
-                int code = "/update".equals(exchange.getRequestURI().getPath()) ? uploadStatus : 200;
+                boolean updatePath = "/update".equals(exchange.getRequestURI().getPath());
+                if (updatePath && "GET".equals(exchange.getRequestMethod())) {
+                    if (signed) {
+                        exchange.getResponseHeaders().set("X-Luciferin-OTA-Signed", "1");
+                    }
+                    exchange.sendResponseHeaders(signed ? 200 : 404, -1);
+                    return;
+                }
+                int code = updatePath ? uploadStatus : 200;
                 byte[] response = (code == 200 ? "OK" : "KO").getBytes(StandardCharsets.US_ASCII);
                 exchange.sendResponseHeaders(code, response.length);
                 exchange.getResponseBody().write(response);
             }
         });
-        String filename = "GlowWormLuciferinFULL_ESP32_firmware.bin";
+        String filename = "GlowWormLuciferinFULL_" + board + "_firmware.bin";
+        String uploadFilename = esp8266 ? filename + ".gz" : filename;
         byte[] image = {0, 1, 13, 10, (byte) 0xff};
-        Files.write(downloads.resolve(filename), image);
+        Files.write(downloads.resolve(signed ? uploadFilename : filename), image);
         MainSingleton main = new MainSingleton();
         main.config = new Configuration();
         main.config.setCheckForUpdates(true);
@@ -297,8 +308,8 @@ class UpgradeManagerTest {
         GuiSingleton gui = new GuiSingleton();
         GlowWormDevice device = mock(GlowWormDevice.class);
         when(device.getDeviceName()).thenReturn("GLOW_WORM_ESP32_1173");
-        when(device.getDeviceBoard()).thenReturn("ESP32");
-        when(device.getDeviceVersion()).thenReturn("5.0.0");
+        when(device.getDeviceBoard()).thenReturn(board);
+        when(device.getDeviceVersion()).thenReturn(deviceVersion);
         when(device.getDeviceIP()).thenReturn("127.0.0.1:" + firmware.getAddress().getPort());
         gui.deviceTableData.add(device);
         firmware.start();
@@ -313,14 +324,18 @@ class UpgradeManagerTest {
             utility.when(() -> CommonUtility.toJsonString(any())).thenCallRealMethod();
             configPath.when(InstanceConfigurer::getConfigPath).thenReturn(downloads.toString());
             UpgradeManager updater = spy(new UpgradeManager());
-            doReturn(true).when(updater).checkRemoteUpdateGW(anyBoolean(), eq("5.0.0"));
+            doReturn(true).when(updater).checkRemoteUpdateGW(anyBoolean(), eq(deviceVersion));
             doNothing().when(updater).downloadFile(anyString());
 
             updater.checkGlowWormUpdates(false, true);
 
-            verify(updater).checkRemoteUpdateGW(alpha, "5.0.0");
-            verify(updater).downloadFile(filename);
-            assertEquals(2, requests.size());
+            verify(updater).checkRemoteUpdateGW(alpha, deviceVersion);
+            verify(updater).downloadFile(signed ? uploadFilename : filename);
+            assertEquals(esp8266 ? 3 : 2, requests.size());
+            if (esp8266) {
+                assertEquals("GET", requests.get(1).method());
+                assertEquals("/update", requests.get(1).uri().getPath());
+            }
             Request start = requests.getFirst();
             assertEquals("GET", start.method());
             assertEquals("/lights/glowwormluciferin/update", start.uri().getPath());
@@ -331,8 +346,14 @@ class UpgradeManagerTest {
             String multipart = "multipart/form-data;boundary=";
             assertTrue(upload.contentType().startsWith(multipart));
             String boundary = upload.contentType().substring(multipart.length());
-            String expectedBody = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"update\"; filename=\"" + filename
-                    + "\"\r\nContent-Type: application/octet-stream\r\n\r\n" + new String(image, StandardCharsets.ISO_8859_1)
+            byte[] uploadedImage = signed ? image : Files.readAllBytes(downloads.resolve(uploadFilename));
+            if (esp8266 && !signed) {
+                try (var gzip = new java.util.zip.GZIPInputStream(Files.newInputStream(downloads.resolve(uploadFilename)))) {
+                    assertArrayEquals(image, gzip.readAllBytes());
+                }
+            }
+            String expectedBody = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"update\"; filename=\"" + uploadFilename
+                    + "\"\r\nContent-Type: application/octet-stream\r\n\r\n" + new String(uploadedImage, StandardCharsets.ISO_8859_1)
                     + "\r\n--" + boundary + "--\r\n";
             assertArrayEquals(expectedBody.getBytes(StandardCharsets.ISO_8859_1), upload.body());
             assertEquals(uploadStatus != 200, gui.isGlowWormUpdateAvailable());

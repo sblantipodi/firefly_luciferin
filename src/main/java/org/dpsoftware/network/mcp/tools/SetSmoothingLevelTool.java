@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -84,11 +84,11 @@ public class SetSmoothingLevelTool extends AbstractMcpTool {
     }
 
     /**
-     * Validate the level before updating the runtime configuration on the FX thread.
+     * Validate the requested smoothing level before updating the running configuration.
      *
      * @param arguments input containing an integer level from zero to six
      * @return applied smoothing settings or a validation error
-     * @throws Exception if execution on the FX thread fails
+     * @throws Exception if the update fails, times out or its result cannot be serialized
      */
     @Override
     public ObjectNode execute(JsonNode arguments) throws Exception {

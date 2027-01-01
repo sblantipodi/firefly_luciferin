@@ -4,7 +4,7 @@
   Firefly Luciferin, very fast Java Screen Capture software designed
   for Glow Worm Luciferin firmware.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
@@ -82,11 +82,11 @@ public class SetProfileTool extends AbstractMcpTool {
     }
 
     /**
-     * Execute the tool: list profiles or apply a profile.
+     * List the available profiles or request a restart with the selected profile.
      *
      * @param arguments the JSON node containing optional profileName parameter
      * @return a text result containing the list of profiles or confirmation of applied profile
-     * @throws Exception if execution on the FX thread fails
+     * @throws Exception if profile lookup or the restart request fails
      */
     @Override
     public ObjectNode execute(JsonNode arguments) throws Exception {
