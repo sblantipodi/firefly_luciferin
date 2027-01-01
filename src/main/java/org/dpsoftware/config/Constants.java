@@ -204,6 +204,8 @@ public class Constants {
     public static final String STATE_DHCP = "dhcp";
     public static final String OTA_PWD = "XXX";
     public static final String BREK_IMPROV = "BREAKIMPROV";
+    public static final String IMPROV_ETHERNET_ONLY = BREK_IMPROV + ":WIFI_OFF";
+    public static final String WIFI_DISABLED = "wifiDisabled";
     public static final String COLOR_ORDER = "colorOrder";
     public static final String WIFI = "wifi";
     public static final String DEVICE_VER = "ver";

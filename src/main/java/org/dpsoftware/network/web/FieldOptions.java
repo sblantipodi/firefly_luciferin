@@ -309,6 +309,7 @@ public record FieldOptions(List<Option> options, String type) {
         labels.put("mqttDiscoveryActions", CommonUtility.getWord("web.addToSmartSystems"));
         labels.put("improvContext", CommonUtility.getWord("fxml.mqtttab.improv.context"));
         labels.put("improvSsid", CommonUtility.getWord("fxml.improv.wifi"));
+        labels.put("improvDisableWifi", CommonUtility.getWord("fxml.improv.disable.wifi"));
         labels.put("improvWifiPwd", CommonUtility.getWord("fxml.improv.pwd"));
         labels.put("improvDeviceName", CommonUtility.getWord("fxml.devicestab.device.name"));
         labels.put("improvEthernetMode", CommonUtility.getWord("web.provisioning.ethernet"));

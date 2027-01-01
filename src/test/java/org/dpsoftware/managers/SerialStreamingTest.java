@@ -22,11 +22,15 @@
 package org.dpsoftware.managers;
 
 import com.fazecast.jSerialComm.SerialPort;
+import javafx.collections.FXCollections;
 import org.dpsoftware.LEDCoordinate;
 import org.dpsoftware.MainSingleton;
 import org.dpsoftware.config.Configuration;
 import org.dpsoftware.config.Constants;
 import org.dpsoftware.config.Enums;
+import org.dpsoftware.gui.GuiManager;
+import org.dpsoftware.gui.GuiSingleton;
+import org.dpsoftware.gui.elements.GlowWormDevice;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +41,7 @@ import java.awt.*;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -118,6 +123,36 @@ class SerialStreamingTest {
         manager.serialVersionOk = savedVersion;
         main.fireflyEffect = savedEffect;
         main.colorInUse = savedColor;
+    }
+
+    /**
+     * Checks that an Ethernet startup resumes capture once for a pending provisioning request.
+     */
+    @Test
+    void ethernetStartupCompletesOnlyActiveProvisioning() {
+        var gui = GuiSingleton.getInstance();
+        var devices = gui.deviceTableData;
+        var previousGui = main.guiManager;
+        var previousFormatter = main.formatter;
+        var previousDevice = main.improvActive;
+        try {
+            var usb = new GlowWormDevice();
+            usb.setDeviceName(Constants.USB_DEVICE);
+            gui.deviceTableData = FXCollections.observableArrayList(usb);
+            main.formatter = new SimpleDateFormat(Constants.DATE_FORMAT);
+            main.guiManager = mock(GuiManager.class);
+            main.guiManager.pipelineManager = mock(PipelineManager.class);
+            main.improvActive = "Glow Worm";
+            serial.handleSerialEvent(Constants.SERIAL_IMPROV_ETH);
+            assertTrue(main.improvActive.isEmpty());
+            serial.handleSerialEvent(Constants.SERIAL_IMPROV_ETH);
+            verify(main.guiManager.pipelineManager, times(1)).startCapturePipeline();
+        } finally {
+            gui.deviceTableData = devices;
+            main.guiManager = previousGui;
+            main.formatter = previousFormatter;
+            main.improvActive = previousDevice;
+        }
     }
 
     @Test

@@ -75,6 +75,7 @@ export const sections = [
             id: 'provisioning', fields: [
                 {id: 'improvContext', type: 'note', noteKey: 'improvContext', provisioning: true},
                 {id: 'improvSsid', type: 'combo', provisioning: true},
+                {id: 'improvDisableWifi', type: 'checkbox', provisioning: true},
                 {id: 'improvWifiPwd', type: 'password', provisioning: true},
                 {id: 'improvDeviceName', type: 'text', provisioning: true},
                 {id: 'improvEthernetMode', type: 'select', provisioning: true},

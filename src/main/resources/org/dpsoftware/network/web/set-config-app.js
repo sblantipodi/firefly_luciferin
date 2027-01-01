@@ -115,9 +115,18 @@ function syncMqttDiscoveryButtons() {
     document.getElementById('removeButton').disabled = !enabled;
 }
 
-// Shows the prebuilt board or custom SPI pins required by the selected Ethernet mode.
+// Offers Ethernet-only provisioning for prebuilt boards and custom SPI adapters.
 function syncImprovEthernetFields() {
     var mode = document.getElementById('improvEthernetMode').value;
+    var ethernet = mode === 'ETH_PREBUILT' || mode === 'ETH_CUSTOM_SPI';
+    var disableWifi = document.getElementById('improvDisableWifi');
+    document.getElementById('field-improvDisableWifi').hidden = !ethernet;
+    if (!ethernet) {
+        disableWifi.checked = false;
+    }
+    ['improvSsid', 'improvSsidToggle', 'improvWifiPwd'].forEach(function (id) {
+        document.getElementById(id).disabled = disableWifi.checked;
+    });
     document.getElementById('field-improvEthernetBoard').hidden = mode !== 'ETH_PREBUILT';
     ['improvMi', 'improvMo', 'improvSck', 'improvCs'].forEach(function (id) {
         document.getElementById('field-' + id).hidden = mode !== 'ETH_CUSTOM_SPI';
@@ -151,8 +160,10 @@ function runProvisioning() {
     var value = function (id) {
         return document.getElementById(id).value;
     };
+    var wifiDisabled = document.getElementById('improvDisableWifi').checked;
     var request = {
-        ssid: value('improvSsid'), wifiPassword: value('improvWifiPwd'),
+        wifiDisabled: wifiDisabled,
+        ssid: wifiDisabled ? '' : value('improvSsid'), wifiPassword: wifiDisabled ? '' : value('improvWifiPwd'),
         deviceName: value('improvDeviceName'), comPort: value('improvComPort'),
         baudRate: value('improvBaudrate'), ethernetMode: value('improvEthernetMode'),
         ethernetBoard: value('improvEthernetBoard'), mi: value('improvMi'),
@@ -187,6 +198,7 @@ function wireProvisioning() {
         return option.value;
     }) || []);
     document.getElementById('improvEthernetMode').addEventListener('change', syncImprovEthernetFields);
+    document.getElementById('improvDisableWifi').addEventListener('change', syncImprovEthernetFields);
     document.getElementById('improvProvisionButton').addEventListener('click', runProvisioning);
     document.getElementById('sub-network-provisioning').addEventListener('shown.bs.collapse', refreshProvisioningOptions);
     syncImprovEthernetFields();

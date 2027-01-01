@@ -668,6 +668,7 @@ public class SerialManager {
      * Processes a firmware status line. Only the classic ESP32 and ESP8266
      * builds use an external UART bridge. Native USB and unidentified boards
      * retain ordinary FPS pacing until a UART is positively identified.
+     * A Wi-Fi or Ethernet startup message resumes capture only for an active provisioning request.
      *
      * @param inputLine input string
      */
@@ -739,7 +740,8 @@ public class SerialManager {
                             glowWormDevice.setSbPin(inputLine.replace(Constants.SERIAL_LDR_SBPIN, ""));
                         } else if (inputLine.contains(Constants.SERIAL_GPIO_CLOCK)) {
                             glowWormDevice.setGpioClock(inputLine.replace(Constants.SERIAL_GPIO_CLOCK, ""));
-                        } else if (!MainSingleton.getInstance().getImprovActive().isEmpty() && inputLine.contains(Constants.SERIAL_IMPROV) || inputLine.contains(Constants.SERIAL_IMPROV_ETH)) {
+                        } else if (!MainSingleton.getInstance().getImprovActive().isEmpty()
+                                && (inputLine.contains(Constants.SERIAL_IMPROV) || inputLine.contains(Constants.SERIAL_IMPROV_ETH))) {
                             MainSingleton.getInstance().improvActive = "";
                             MainSingleton.getInstance().guiManager.pipelineManager.startCapturePipeline();
                             log.info(CommonUtility.getWord(LabelKey.FIRMWARE_PROGRAM_NOTIFY_HEADER));

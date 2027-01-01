@@ -60,14 +60,15 @@ public final class ImprovOptions {
      *
      * @param payload JSON request from the web form
      * @return provisioning values
+     * @throws IllegalArgumentException if the payload is not a JSON object
      */
     public static ProvisionRequest fromJson(JsonNode payload) {
         if (payload == null || !payload.isObject()) {
             throw new IllegalArgumentException("Provisioning request must be an object");
         }
         return new ProvisionRequest(
-                text(payload, "ssid"), text(payload, "wifiPassword"), text(payload, "deviceName"),
-                text(payload, "comPort"), text(payload, "baudRate"), text(payload, "ethernetMode"),
+                text(payload, "ssid"), text(payload, "wifiPassword"), payload.path(Constants.WIFI_DISABLED).asBoolean(false),
+                text(payload, "deviceName"), text(payload, "comPort"), text(payload, "baudRate"), text(payload, "ethernetMode"),
                 text(payload, "ethernetBoard"), text(payload, "mi"), text(payload, "mo"),
                 text(payload, "sck"), text(payload, "cs"), payload.path("mqttEnabled").asBoolean(false),
                 text(payload, "mqttHost"), text(payload, "mqttPort"), text(payload, "mqttUser"),
@@ -232,9 +233,11 @@ public final class ImprovOptions {
 
     /**
      * Sends the custom Improv command over an already opened serial output.
+     * The first line signals Ethernet-only mode without shifting the remaining fields.
      *
      * @param request provisioning values
-     * @throws IOException if the serial output fails
+     * @throws IOException if the serial output is unavailable or fails
+     * @throws NoSuchElementException if the selected prebuilt board is unknown
      */
     public static void sendEthernetConfig(ProvisionRequest request) throws IOException {
         if (MainSingleton.getInstance().output == null) {
@@ -250,7 +253,8 @@ public final class ImprovOptions {
                     .filter(board -> board.getValue().equals(request.ethernetBoard()))
                     .findFirst().orElseThrow().getEthBoardId();
         }
-        String[] values = {Constants.BREK_IMPROV, request.deviceName(), Constants.STATE_DHCP.toUpperCase(),
+        String marker = request.wifiDisabled() ? Constants.IMPROV_ETHERNET_ONLY : Constants.BREK_IMPROV;
+        String[] values = {marker, request.deviceName(), Constants.STATE_DHCP.toUpperCase(),
                 request.ssid(), request.wifiPassword(), Constants.OTA_PWD,
                 request.mqttEnabled() ? request.mqttHost() : "", request.mqttEnabled() ? request.mqttPort() : "",
                 request.mqttEnabled() ? request.mqttUser() : "", request.mqttEnabled() ? request.mqttPassword() : "",
@@ -310,11 +314,39 @@ public final class ImprovOptions {
 
     /**
      * Values sent to a device by the Improv provisioning action.
+     *
+     * @param ssid Wi-Fi network name
+     * @param wifiPassword Wi-Fi password
+     * @param wifiDisabled whether the device should use Ethernet only
+     * @param deviceName device name
+     * @param comPort serial port
+     * @param baudRate serial speed
+     * @param ethernetMode selected Ethernet option name
+     * @param ethernetBoard prebuilt board name
+     * @param mi custom SPI MISO pin
+     * @param mo custom SPI MOSI pin
+     * @param sck custom SPI clock pin
+     * @param cs custom SPI chip select pin
+     * @param mqttEnabled whether to configure MQTT
+     * @param mqttHost broker host
+     * @param mqttPort broker port
+     * @param mqttUser broker username
+     * @param mqttPassword broker password
      */
-    public record ProvisionRequest(String ssid, String wifiPassword, String deviceName,
+    public record ProvisionRequest(String ssid, String wifiPassword, boolean wifiDisabled, String deviceName,
                                    String comPort, String baudRate, String ethernetMode, String ethernetBoard,
                                    String mi, String mo, String sck, String cs,
                                    boolean mqttEnabled, String mqttHost, String mqttPort,
                                    String mqttUser, String mqttPassword) {
+        /**
+         * Allows Wi-Fi shutdown only with Ethernet and omits unused Wi-Fi credentials.
+         */
+        public ProvisionRequest {
+            wifiDisabled = wifiDisabled && (needsEthernetBoard(ethernetMode) || needsSpiPins(ethernetMode));
+            if (wifiDisabled) {
+                ssid = "";
+                wifiPassword = "";
+            }
+        }
     }
 }

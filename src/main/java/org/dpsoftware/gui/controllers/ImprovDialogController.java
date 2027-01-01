@@ -23,9 +23,8 @@ package org.dpsoftware.gui.controllers;
 
 import javafx.application.Platform;
 import javafx.fxml.FXML;
+import javafx.scene.control.*;
 import javafx.scene.control.Button;
-import javafx.scene.control.ComboBox;
-import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
 import javafx.scene.input.InputEvent;
 import javafx.scene.layout.HBox;
@@ -53,6 +52,8 @@ public class ImprovDialogController {
     public ComboBox<String> ssid;
     @FXML
     public PasswordField wifiPwd;
+    @FXML
+    private CheckBox disableWifi;
     @FXML
     public ComboBox<String> baudrate;
     @FXML
@@ -90,10 +91,11 @@ public class ImprovDialogController {
     }
 
     /**
-     * Initialize controller with system's specs
+     * Initializes the provisioning controls and collapses the Wi-Fi shutdown row without Ethernet.
      */
     @FXML
     protected void initialize() {
+        disableWifi.managedProperty().bind(disableWifi.visibleProperty());
         Platform.runLater(() -> {
             if (NativeExecutor.isWindows()) {
                 initSsid();
@@ -108,21 +110,38 @@ public class ImprovDialogController {
             initDefaultValues();
             ethCombo.valueProperty().addListener((_, _, newVal) -> {
                 log.debug(newVal);
-                if (newVal.equals(Enums.EthernetOptions.ETH_NO_ETH.getI18n())) {
-                    ethSelCombo.setVisible(true);
-                    ethSelCombo.setDisable(true);
-                    spiBox.setVisible(false);
-                } else if (newVal.equals(Enums.EthernetOptions.ETH_CUSTOM_SPI.getI18n())) {
-                    ethSelCombo.setVisible(false);
-                    spiBox.setVisible(true);
-                } else if (newVal.equals(Enums.EthernetOptions.ETH_PREBUILT.getI18n())) {
-                    ethSelCombo.setVisible(true);
-                    ethSelCombo.setDisable(false);
-                    spiBox.setVisible(false);
-                }
+                boolean customSpi = Enums.EthernetOptions.ETH_CUSTOM_SPI.getI18n().equals(newVal);
+                boolean prebuilt = Enums.EthernetOptions.ETH_PREBUILT.getI18n().equals(newVal);
+                ethSelCombo.setVisible(!customSpi);
+                ethSelCombo.setDisable(!prebuilt);
+                spiBox.setVisible(customSpi);
+                showDisableWifiRow(customSpi || prebuilt);
             });
             setNumericTextField();
         });
+    }
+
+    /**
+     * Shows the optional row for Ethernet, clearing its selection when hidden.
+     * Keeps the dialog centered as its preferred height changes.
+     *
+     * @param visible whether an Ethernet adapter is selected
+     */
+    private void showDisableWifiRow(boolean visible) {
+        if (disableWifi.isVisible() == visible) {
+            return;
+        }
+        disableWifi.setVisible(visible);
+        if (!visible) {
+            disableWifi.setSelected(false);
+        }
+        var scene = disableWifi.getScene();
+        if (scene != null && scene.getWindow() != null && scene.getWindow().isShowing()) {
+            var window = scene.getWindow();
+            double centerY = window.getY() + window.getHeight() / 2;
+            window.sizeToScene();
+            window.setY(centerY - window.getHeight() / 2);
+        }
     }
 
     /**
@@ -221,7 +240,8 @@ public class ImprovDialogController {
             mode = Enums.EthernetOptions.ETH_PREBUILT.name();
         }
         return new ImprovOptions.ProvisionRequest(
-                ssid.getValue(), wifiPwd.getText(), deviceName.getText(), comPort.getValue(), baudrate.getValue(),
+                ssid.getValue(), wifiPwd.getText(), disableWifi.isSelected(), deviceName.getText(),
+                comPort.getValue(), baudrate.getValue(),
                 mode, ethSelCombo.getValue(), mi.getText(), mo.getText(), sck.getText(), cs.getText(),
                 MainSingleton.getInstance().config.isMqttEnable(),
                 settingsController.networkTabController.mqttHost.getText(),
