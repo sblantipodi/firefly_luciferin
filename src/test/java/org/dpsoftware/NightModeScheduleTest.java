@@ -5,7 +5,7 @@
   for Glow Worm Luciferin firmware, the combination of this
   software gives you the perfect Bias Lighting and Ambient Light system for PC.
 
-  Copyright © 2020 - 2026  Davide Perini  (https://github.com/sblantipodi)
+  Copyright © 2020 - 2027  Davide Perini  (https://github.com/sblantipodi)
 
   This program is free software: you can redistribute it and/or modify
   it under the terms of the GNU General Public License as published by
