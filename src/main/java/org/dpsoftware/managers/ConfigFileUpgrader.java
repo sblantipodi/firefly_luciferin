@@ -317,6 +317,21 @@ public record ConfigFileUpgrader(ObjectMapper mapper, String path) {
     }
 
     /**
+     * Update configuration file previous than 3.1.5
+     *
+     * @param config         configuration to update
+     * @param writeToStorage if an update is needed, write to storage
+     * @return true if update is needed
+     */
+    boolean updatePrevious315(Configuration config, boolean writeToStorage) {
+        if (UpgradeManager.versionNumberToNumber(config.getConfigVersion()) < UpgradeManager.versionNumberToNumber("3.1.5")) {
+            config.setCaptureMethod(Configuration.CaptureMethod.AUTO.name());
+            writeToStorage = true;
+        }
+        return writeToStorage;
+    }
+
+    /**
      * Reconfigure LED matrix
      *
      * @param config app config params

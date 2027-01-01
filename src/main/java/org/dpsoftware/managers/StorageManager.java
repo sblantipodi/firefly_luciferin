@@ -664,6 +664,7 @@ public class StorageManager {
         writeToStorage = configFileUpgrader.updatePrevious2256(config, writeToStorage); // Version <= 2.25.6
         writeToStorage = configFileUpgrader.updatePrevious2284(config, writeToStorage); // Version <= 2.28.4
         writeToStorage = configFileUpgrader.updatePrevious3000(config, writeToStorage); // Version < 3.0.0
+        writeToStorage = configFileUpgrader.updatePrevious315(config, writeToStorage); // Version < 3.1.5
         return writeToStorage;
     }
 
